@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +15,7 @@ import (
 	"wireway/internal/check"
 	"wireway/internal/daemon"
 	"wireway/internal/hosted"
+	"wireway/internal/serve"
 )
 
 func validRemoteArgs(command string, args []string) bool {
@@ -19,7 +23,7 @@ func validRemoteArgs(command string, args []string) bool {
 	case "token":
 		return len(args) == 1 && args[0] == "github"
 	case "hook":
-		return len(args) == 2 && args[0] == "create"
+		return len(args) == 2 && (args[0] == "create" || args[0] == "github")
 	case "connect":
 		return len(args) == 1 && (args[0] == "github" || args[0] == "linear")
 	case "login":
@@ -39,10 +43,19 @@ func (o options) remote(command string, args []string) int {
 	if err != nil {
 		return o.fail(1, err)
 	}
+	if command == "login" {
+		return o.login(cfg)
+	}
+	if cfg.Server == "" {
+		return o.fail(1, "server is not configured; run wireway login --server URL or set server in config.toml")
+	}
 	client := hosted.Client{Server: cfg.Server, Token: check.Token()}
 	switch command {
 	case "hook":
-		return o.createHook(client, cfg, args[1])
+		if args[0] == "github" {
+			return o.hookGitHub(client, args[1])
+		}
+		return o.createHook(client, args[1])
 	case "token":
 		token, err := client.InstallationToken(context.Background(), o.get("repo"))
 		if err != nil {
@@ -51,20 +64,128 @@ func (o options) remote(command string, args []string) int {
 		return o.show(token)
 	case "connect":
 		return o.signIn(client, cfg, args[0])
+	}
+	return o.fail(64, usage)
+}
+
+func (o options) login(cfg check.Config) int {
+	server := strings.TrimRight(o.get("server"), "/")
+	if server == "" {
+		server = cfg.Server
+	}
+	if server == "" {
+		return o.fail(64, "pass --server URL or set server in config.toml")
+	}
+	ctx := context.Background()
+	info, err := (hosted.Client{Server: server}).Info(ctx)
+	if err != nil {
+		return o.fail(1, err)
+	}
+	switch info.Auth {
+	case "none":
+		token := o.get("token")
+		if err := (hosted.Client{Server: server, Token: token}).CheckAuth(ctx); err != nil {
+			return o.fail(1, err)
+		}
+		if token != "" {
+			if err := check.Write(check.State()+"/token", []byte(token)); err != nil {
+				return o.fail(1, err)
+			}
+		} else {
+			_ = os.Remove(check.State() + "/token")
+		}
+		cfg.Server = server
+		if err := cfg.Save(); err != nil {
+			return o.fail(1, err)
+		}
+		return o.show(server)
+	case "token":
+		token := o.get("token")
+		if token == "" {
+			token = strings.TrimSpace(os.Getenv("WIREWAY_TOKEN"))
+		}
+		if token == "" {
+			return o.fail(64, "server requires a token; pass --token TOKEN (or set WIREWAY_TOKEN)")
+		}
+		if err := (hosted.Client{Server: server, Token: token}).CheckAuth(ctx); err != nil {
+			return o.fail(1, err)
+		}
+		if err := check.Write(check.State()+"/token", []byte(token)); err != nil {
+			return o.fail(1, err)
+		}
+		cfg.Server = server
+		if err := cfg.Save(); err != nil {
+			return o.fail(1, err)
+		}
+		return o.show(server)
 	default:
-		return o.signIn(client, cfg, "login")
+		if o.has("server") {
+			cfg.Server = server
+			if err := cfg.Save(); err != nil {
+				return o.fail(1, err)
+			}
+		}
+		return o.signIn(hosted.Client{Server: server, Token: check.Token()}, cfg, "login")
 	}
 }
 
-func (o options) createHook(client hosted.Client, cfg check.Config, name string) int {
+func (o options) createHook(client hosted.Client, name string) int {
 	url, err := client.CreateHook(context.Background(), name)
 	if err != nil {
 		return o.fail(1, err)
 	}
-	if err := cfg.SetIdentity("webhook", "connected"); err != nil {
+	return o.show(url)
+}
+
+func (o options) hookGitHub(client hosted.Client, repo string) int {
+	if !serve.ValidRepo(repo) {
+		return o.fail(64, "expected OWNER/REPO")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cfg, err := client.GitHubWebhook(ctx)
+	if err != nil {
+		if errors.Is(err, hosted.ErrUnsupported) {
+			return o.fail(1, "server does not support repo webhooks; use wireway connect github")
+		}
+		if errors.Is(err, hosted.ErrUnauthorized) {
+			return o.fail(1, "unauthorized; run wireway login --server URL --token TOKEN")
+		}
 		return o.fail(1, err)
 	}
-	return o.show(url)
+	payload, err := json.Marshal(map[string]any{
+		"name":   "web",
+		"active": true,
+		"events": cfg.Events,
+		"config": map[string]string{
+			"url":          cfg.URL,
+			"content_type": "json",
+			"secret":       cfg.Secret,
+		},
+	})
+	if err != nil {
+		return o.fail(1, err)
+	}
+	cmd := exec.CommandContext(ctx, "gh", "api", "repos/"+repo+"/hooks", "--method", "POST", "--input", "-")
+	cmd.Stdin = bytes.NewReader(payload)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return o.fail(1, "gh api: "+msg)
+	}
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(stdout.Bytes(), &created)
+	if o.json {
+		return o.show(map[string]any{"repo": repo, "id": created.ID, "url": cfg.URL, "events": cfg.Events})
+	}
+	return o.show(cfg.URL)
 }
 
 func (o options) signIn(client hosted.Client, cfg check.Config, action string) int {

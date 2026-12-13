@@ -4,14 +4,32 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 )
 
+var (
+	ErrUnauthorized = errors.New("unauthorized")
+	ErrUnsupported  = errors.New("unsupported")
+)
+
 type Client struct {
 	Server string
 	Token  string
+}
+
+type ServerInfo struct {
+	Mode      string `json:"mode"`
+	Auth      string `json:"auth"`
+	PublicURL string `json:"public_url,omitempty"`
+}
+
+type WebhookConfig struct {
+	URL    string   `json:"url"`
+	Secret string   `json:"secret"`
+	Events []string `json:"events"`
 }
 
 type Challenge struct {
@@ -25,30 +43,80 @@ type Authorization struct {
 	Token    string `json:"token"`
 }
 
-func (c Client) post(ctx context.Context, path string, fields map[string]string, result any) error {
-	body, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
+func (c Client) do(ctx context.Context, method, path string, body []byte, result any) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Server+path, bytes.NewReader(body))
-	if err != nil {
-		return err
+	var reader *bytes.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	} else {
+		reader = bytes.NewReader(nil)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req, err := http.NewRequestWithContext(ctx, method, c.Server+path, reader)
+	if err != nil {
+		return 0, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 	response, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode >= 300 {
-		return fmt.Errorf("server: %s", response.Status)
+	if response.StatusCode == http.StatusUnauthorized {
+		return response.StatusCode, ErrUnauthorized
 	}
-	return json.NewDecoder(response.Body).Decode(result)
+	if response.StatusCode >= 300 {
+		return response.StatusCode, fmt.Errorf("server: %s", response.Status)
+	}
+	if result != nil {
+		if err := json.NewDecoder(response.Body).Decode(result); err != nil {
+			return response.StatusCode, err
+		}
+	}
+	return response.StatusCode, nil
+}
+
+func (c Client) post(ctx context.Context, path string, fields map[string]string, result any) error {
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	_, err = c.do(ctx, http.MethodPost, path, body, result)
+	return err
+}
+
+func (c Client) Info(ctx context.Context) (ServerInfo, error) {
+	var info ServerInfo
+	status, err := c.do(ctx, http.MethodGet, "/v1/info", nil, &info)
+	if status == http.StatusNotFound {
+		return ServerInfo{Mode: "hosted", Auth: "device"}, nil
+	}
+	if err != nil {
+		return ServerInfo{}, err
+	}
+	if info.Auth == "" {
+		info.Auth = "device"
+	}
+	return info, nil
+}
+
+func (c Client) CheckAuth(ctx context.Context) error {
+	_, err := c.do(ctx, http.MethodGet, "/v1/auth/check", nil, nil)
+	return err
+}
+
+func (c Client) GitHubWebhook(ctx context.Context) (WebhookConfig, error) {
+	var cfg WebhookConfig
+	status, err := c.do(ctx, http.MethodGet, "/v1/webhooks/github", nil, &cfg)
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented {
+		return WebhookConfig{}, ErrUnsupported
+	}
+	return cfg, err
 }
 
 func (c Client) InstallationToken(ctx context.Context, repo string) (string, error) {

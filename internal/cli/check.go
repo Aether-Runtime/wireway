@@ -115,7 +115,6 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 	var cfg check.Config
 	var secrets map[string]string
 	var problems []trigger.Problem
-	signedIn := false
 	if !static {
 		cfg, secrets, problems = hostCheck()
 		installed, err := checkDaemon(len(paths) == 0)
@@ -127,7 +126,6 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 		case installed != nil:
 			return append(problems, installed...)
 		}
-		signedIn = check.Token() != ""
 	}
 	for _, path := range triggerFiles(paths) {
 		spec, issues := trigger.Read(path)
@@ -135,7 +133,7 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 		if static {
 			continue
 		}
-		for _, msg := range cfg.Check(spec, secrets, signedIn) {
+		for _, msg := range cfg.Check(spec, secrets) {
 			problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
 		}
 	}

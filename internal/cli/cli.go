@@ -9,6 +9,7 @@ import (
 
 	"wireway/event"
 	"wireway/internal/daemon"
+	"wireway/internal/serve"
 )
 
 const usage = `wireway — run commands when events happen
@@ -23,8 +24,11 @@ const usage = `wireway — run commands when events happen
            [--dir D] [--thread KEY] -- COMMAND ...
   wireway subs [rm ID]                               wireway status
   wireway events [--on TYPE] [--follow]              wireway events replay|schema ID_OR_TYPE
-  wireway daemon [install|uninstall]                  wireway login
-  wireway connect github|linear                       wireway hook create NAME
+  wireway daemon [install|uninstall]
+  wireway serve [--listen ADDR] [--public-url URL] [--db PATH] [--token TOKEN] [--no-auth]
+  wireway login [--server URL] [--token TOKEN]
+  wireway connect github|linear
+  wireway hook create NAME                           wireway hook github OWNER/REPO
   wireway token github [--repo OWNER/NAME]
 
 Use --json before the command separator for machine-readable output.`
@@ -46,6 +50,8 @@ func Main(argv []string) int {
 		return opt.show(usage)
 	case "daemon":
 		return opt.daemon(args)
+	case "serve":
+		return opt.serve(args)
 	case "check":
 		return opt.check(args, opt.has("static"))
 	case "add":
@@ -75,6 +81,37 @@ func (o options) daemon(args []string) int {
 	defer cancel()
 	if err := daemon.Serve(ctx); err != nil {
 		return o.fail(75, err)
+	}
+	return 0
+}
+
+func (o options) serve(args []string) int {
+	if len(args) > 0 {
+		return o.fail(64, usage)
+	}
+	envOr := func(flag, env string) string {
+		if v := o.get(flag); v != "" {
+			return v
+		}
+		return os.Getenv(env)
+	}
+	noAuth := o.has("no-auth") || os.Getenv("WIREWAY_NO_AUTH") == "1" || strings.EqualFold(os.Getenv("WIREWAY_NO_AUTH"), "true")
+	opts := serve.Options{
+		Listen:       envOr("listen", "WIREWAY_LISTEN"),
+		PublicURL:    envOr("public-url", "WIREWAY_PUBLIC_URL"),
+		DBPath:       envOr("db", "WIREWAY_DB"),
+		Token:        envOr("token", "WIREWAY_TOKEN"),
+		NoAuth:       noAuth,
+		GitHubSecret: os.Getenv("GITHUB_WEBHOOK_SECRET"),
+		GitHubToken:  os.Getenv("GITHUB_TOKEN"),
+		GitHubBot:    os.Getenv("GITHUB_BOT"),
+		LinearSecret: os.Getenv("LINEAR_WEBHOOK_SECRET"),
+		LinearApp:    os.Getenv("LINEAR_APP_ID"),
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := serve.Serve(ctx, opts); err != nil {
+		return o.fail(1, err)
 	}
 	return 0
 }

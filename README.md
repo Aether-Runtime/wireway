@@ -85,19 +85,49 @@ Wireway checks the tools a trigger needs when it loads the trigger and when an e
 
 To run once, replace the schedule table with `schedule = { at = 2030-01-01T09:00:00-08:00 }`. Use an unquoted TOML offset datetime. A late daemon runs a missed schedule once and reports skipped occurrences.
 
-## Connect sources
+## Self-host the event server
 
-Configure your own [event server](server/README.md). Set `server` in the host's config before signing in. The example domain in the draft is a placeholder. There is no bundled hosted account.
+Run the built-in SQLite event server from the same `wireway` binary. It generates and persists its own auth token and webhook secrets on first start (under `~/.local/state/wireway/server.db`) and requires no accounts or external database.
+
+**On an always-on box** (behind an HTTPS reverse proxy that forwards WebSockets):
+
+```sh
+wireway serve --listen 127.0.0.1:8090 --public-url https://hooks.example.com
+```
+
+**On a laptop** using a quick tunnel:
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:8090
+# Use the printed https://<random>.trycloudflare.com address:
+wireway serve --listen 127.0.0.1:8090 --public-url https://<random>.trycloudflare.com
+```
+
+`wireway serve` prints a copy-pasteable login command and webhook endpoints. Point your host at it and wire up a GitHub repository in two commands:
+
+```sh
+wireway login --server https://hooks.example.com --token <token>
+wireway hook github owner/repo
+```
+
+`wireway hook github` uses `gh api` to create the repository webhook with your server's URL, secret and required events (`issues`, `pull_request`, `pull_request_review`, `issue_comment`, `check_suite`). Set `GITHUB_TOKEN` on `wireway serve` if you also want inline PR review comments and PR metadata enriched on comment events.
+
+For localhost or Tailscale setups where the network handles access control, pass `--no-auth` to `wireway serve` and run `wireway login --server http://127.0.0.1:8090` (or set `server` directly in `config.toml` with no token).
 
 ```toml
 shell = "/bin/sh"
 path = "/usr/local/bin:/usr/bin:/bin"
 roots = ["~/wireway", "~/wt"]
 max_runs = 8
-server = "https://events.example.org"
+server = "https://hooks.example.com"
+
+# Optional: only needed for triggers using `{ is = "me" }`.
+[identities]
+github = "your-handle"
+linear = "you@example.com"
 ```
 
-Create your chosen roots. Use `wireway login` to get a device code, enter it at the printed address, and authorize your own device. Run `wireway connect github` or `wireway connect linear`. The CLI writes source identities to the config. `wireway token github --repo owner/name` outputs a short-lived installation token. Never put that command's output in a log.
+Create generic webhooks on the same server:
 
 ```sh
 wireway hook create deploy
@@ -112,6 +142,8 @@ match = { "body.stage" = "staging" }
 thread = "{body.service}"
 run = "printf '%s\n' {body.service}"
 ```
+
+For multi-tenant PostgreSQL deployments, see [server operations](server/README.md). `wireway login` automatically detects whether a server uses static token auth, no auth, or the hosted device flow via `GET /v1/info`.
 
 The host stores its config and triggers under `$XDG_CONFIG_HOME/wireway`, defaulting to `~/.config/wireway`. Keep `secrets.toml` a regular file with mode 0600. Declare the required names in each trigger. The token, socket, SQLite database and run output live under `$XDG_STATE_HOME/wireway`, defaulting to `~/.local/state/wireway`. Protect the state directory. Output can contain secrets. Run-completion events include a 4 KiB stdout tail and remain local.
 

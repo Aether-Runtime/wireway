@@ -15,25 +15,29 @@ import (
 )
 
 func (d *Daemon) configureStream(server, token string) {
-	key := fmt.Sprintf("seq:%x", sha256.Sum256([]byte(server+token)))
-	if d.streamKey == key {
+	streamID := fmt.Sprintf("%x", sha256.Sum256([]byte(server+"\x00"+token)))
+	if d.streamKey == streamID {
 		return
 	}
-	d.streamKey = key
+	d.streamKey = streamID
 	if d.stopStream != nil {
 		d.stopStream()
+		d.stopStream = nil
 	}
-	if token == "" {
-		d.stream = "signed out"
+	if server == "" {
+		d.stream = "local"
 		return
 	}
+	cursorKey := fmt.Sprintf("seq:%x", sha256.Sum256([]byte(server)))
 	ctx, cancel := context.WithCancel(d.ctx)
 	d.stopStream = cancel
 	d.stream = "connecting"
-	d.tasks.Go(func() { d.connect(ctx, server, token, key) })
+	d.tasks.Go(func() { d.connect(ctx, server, token, cursorKey) })
 }
 
 func (d *Daemon) connect(ctx context.Context, server, token, key string) {
+	backoff := 500 * time.Millisecond
+	const maxBackoff = 30 * time.Second
 	for ctx.Err() == nil {
 		d.mu.Lock()
 		cursor := d.db.Get(key)
@@ -42,12 +46,18 @@ func (d *Daemon) connect(ctx context.Context, server, token, key string) {
 			cursor = "0"
 		}
 		endpoint := "ws" + strings.TrimPrefix(server, "http") + "/v1/stream?after=" + cursor
-		d.readStream(ctx, endpoint, token, key)
-		d.setStreamStatus(ctx, "reconnecting")
+		connected, status := d.readStream(ctx, endpoint, token, key)
+		if connected {
+			backoff = 500 * time.Millisecond
+		}
+		d.setStreamStatus(ctx, status)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(backoff):
+		}
+		if backoff < maxBackoff {
+			backoff = min(backoff*2, maxBackoff)
 		}
 	}
 }
@@ -60,11 +70,17 @@ func (d *Daemon) setStreamStatus(ctx context.Context, status string) {
 	}
 }
 
-func (d *Daemon) readStream(ctx context.Context, endpoint, token, key string) {
-	headers := http.Header{"Authorization": {"Bearer " + token}}
-	ws, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPHeader: headers})
+func (d *Daemon) readStream(ctx context.Context, endpoint, token, key string) (bool, string) {
+	headers := http.Header{}
+	if token != "" {
+		headers.Set("Authorization", "Bearer "+token)
+	}
+	ws, resp, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPHeader: headers})
 	if err != nil {
-		return
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			return false, "unauthorized"
+		}
+		return false, "reconnecting"
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(32 << 20)
@@ -72,14 +88,14 @@ func (d *Daemon) readStream(ctx context.Context, endpoint, token, key string) {
 	for {
 		_, body, err := ws.Read(ctx)
 		if err != nil {
-			return
+			return true, "reconnecting"
 		}
 		var message event.Message
 		if json.Unmarshal(body, &message) != nil {
-			return
+			return true, "reconnecting"
 		}
 		if err := d.receive(ctx, key, message); err != nil {
-			return
+			return true, "reconnecting"
 		}
 	}
 }

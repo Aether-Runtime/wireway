@@ -30,7 +30,6 @@ type Daemon struct {
 	red         map[string]string
 	configError string
 	configHash  string
-	signedIn    bool
 	invalid     map[string]bool
 
 	stream     string

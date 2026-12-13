@@ -50,7 +50,7 @@ func parse(argv []string) (options, error) {
 		}
 		k, val, ok := strings.Cut(a[2:], "=")
 		switch k {
-		case "static", "detach", "once", "active", "count", "follow":
+		case "static", "detach", "once", "active", "count", "follow", "no-auth":
 			val = "true"
 		default:
 			if !ok {
@@ -82,6 +82,8 @@ var allowedFlags = map[string][]string{
 	"triggers": {"event"},
 	"check":    {"static"},
 	"token":    {"repo"},
+	"login":    {"server", "token"},
+	"serve":    {"listen", "public-url", "db", "token", "no-auth"},
 }
 
 func (o options) validateFlags(command string) error {

@@ -46,7 +46,6 @@ func (d *Daemon) reload(force bool) []trigger.Problem {
 	d.configHash = fingerprint
 	d.loadHost()
 	token := check.Token()
-	d.signedIn = token != ""
 	problems := d.loadTriggers(files)
 	d.db.Atomic(d.recordRedTriggers)
 	d.configureStream(d.cfg.Server, token)
@@ -106,7 +105,7 @@ func (d *Daemon) hostProblems() []string {
 }
 
 func (d *Daemon) checkTrigger(spec trigger.Trigger, host []string) []string {
-	problems := d.cfg.Check(spec, d.secrets, d.signedIn)
+	problems := d.cfg.Check(spec, d.secrets)
 	if len(host)+len(problems) == 0 {
 		delete(d.red, spec.Name)
 	} else {

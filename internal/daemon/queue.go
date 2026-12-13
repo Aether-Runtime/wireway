@@ -73,7 +73,7 @@ func (d *Daemon) queuedTriggerReady(snapshot trigger.Trigger) bool {
 			return d.ready(current)
 		}
 	}
-	return len(d.hostProblems()) == 0 && len(d.cfg.Check(snapshot, d.secrets, d.signedIn)) == 0
+	return len(d.hostProblems()) == 0 && len(d.cfg.Check(snapshot, d.secrets)) == 0
 }
 
 func (d *Daemon) runnableCount() int {

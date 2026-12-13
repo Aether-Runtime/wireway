@@ -52,7 +52,6 @@ func Read() (Config, error) {
 		Shell:      "/bin/sh",
 		Roots:      []string{"~/wireway"},
 		Max:        8,
-		Server:     "https://events.wireway.example",
 		Identities: map[string]string{},
 	}
 	b, err := os.ReadFile(ConfigDir() + "/config.toml")
@@ -100,6 +99,9 @@ func (c Config) Save() error {
 }
 
 func Token() string {
+	if env := strings.TrimSpace(os.Getenv("WIREWAY_TOKEN")); env != "" {
+		return env
+	}
 	b, _ := os.ReadFile(State() + "/token")
 	return strings.TrimSpace(string(b))
 }
@@ -195,27 +197,57 @@ func (c Config) Host() []string {
 	return errs
 }
 
-func (c Config) connectionErrors(patterns []string, signed bool) []string {
+func usesMe(condition any) bool {
+	switch value := condition.(type) {
+	case []any:
+		return slices.ContainsFunc(value, usesMe)
+	case map[string]any:
+		if value["is"] == "me" {
+			return true
+		}
+		if inner, ok := value["not"]; ok {
+			return usesMe(inner)
+		}
+	}
+	return false
+}
+
+func matchUsesMe(conditions map[string]any) bool {
+	for _, condition := range conditions {
+		if usesMe(condition) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c Config) connectionErrors(t trigger.Trigger) []string {
 	var errs []string
 	seen := map[string]bool{}
-	for _, pattern := range patterns {
+	needServer := false
+	needsIdentity := matchUsesMe(t.Match)
+	for _, pattern := range t.On {
 		for _, kind := range match.Types(pattern) {
 			source, _, _ := strings.Cut(kind, ".")
 			if source == "wireway" || source == "schedule" || seen[source] {
 				continue
 			}
 			seen[source] = true
-			if !signed || c.Identities[source] == "" {
-				errs = append(errs, "sign in and connect "+source)
+			needServer = true
+			if needsIdentity && source != "webhook" && c.Identities[source] == "" {
+				errs = append(errs, "set identities."+source+" in config.toml")
 			}
 		}
+	}
+	if needServer && c.Server == "" {
+		errs = append(errs, "set server in config.toml")
 	}
 	slices.Sort(errs)
 	return errs
 }
 
-func (c Config) Check(t trigger.Trigger, secrets map[string]string, signed bool) []string {
-	errs := c.connectionErrors(t.On, signed)
+func (c Config) Check(t trigger.Trigger, secrets map[string]string) []string {
+	errs := c.connectionErrors(t)
 	for _, r := range t.Requires {
 		if k := r["secret"]; k != "" {
 			if _, ok := secrets[k]; !ok {

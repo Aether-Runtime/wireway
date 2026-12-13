@@ -1,0 +1,426 @@
+// Package serve implements the single-tenant self-hosted Wireway event server.
+package serve
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"wireway/event"
+	"wireway/internal/check"
+)
+
+var githubEvents = []string{
+	"issues",
+	"pull_request",
+	"pull_request_review",
+	"issue_comment",
+	"check_suite",
+}
+
+type Options struct {
+	Listen       string
+	PublicURL    string
+	DBPath       string
+	Token        string
+	NoAuth       bool
+	GitHubSecret string
+	GitHubToken  string
+	GitHubBot    string
+	GitHubBase   string
+	GitHubClient *http.Client
+	LinearSecret string
+	LinearApp    string
+	Out          io.Writer
+}
+
+type Server struct {
+	db           *store
+	publicURL    string
+	token        string
+	noAuth       bool
+	github       githubAPI
+	githubSecret string
+	linearSecret string
+	linearApp    string
+}
+
+func Open(ctx context.Context, opts Options) (*Server, error) {
+	dbPath := opts.DBPath
+	if dbPath == "" {
+		dbPath = filepath.Join(check.State(), "server.db")
+	}
+	st, err := openStore(ctx, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.Expire(ctx); err != nil {
+		st.Close()
+		return nil, err
+	}
+	var token string
+	if !opts.NoAuth {
+		token, err = st.ensureSecret(ctx, "token", opts.Token)
+		if err != nil {
+			st.Close()
+			return nil, err
+		}
+	}
+	ghSecret, err := st.ensureSecret(ctx, "github_secret", opts.GitHubSecret)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	linSecret, err := st.ensureSecret(ctx, "linear_secret", opts.LinearSecret)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	return &Server{
+		db:           st,
+		publicURL:    strings.TrimRight(opts.PublicURL, "/"),
+		token:        token,
+		noAuth:       opts.NoAuth,
+		github:       githubAPI{Token: opts.GitHubToken, Bot: opts.GitHubBot, Base: opts.GitHubBase, Client: opts.GitHubClient},
+		githubSecret: ghSecret,
+		linearSecret: linSecret,
+		linearApp:    opts.LinearApp,
+	}, nil
+}
+
+func (s *Server) Close() error { return s.db.Close() }
+
+func (s *Server) Token() string { return s.token }
+
+func (s *Server) GitHubSecret() string { return s.githubSecret }
+
+func (s *Server) LinearSecret() string { return s.linearSecret }
+
+func Serve(ctx context.Context, opts Options) error {
+	srv, err := Open(ctx, opts)
+	if err != nil {
+		return err
+	}
+	defer srv.Close()
+	go srv.db.Maintain(ctx)
+
+	addr := opts.Listen
+	if addr == "" {
+		addr = "127.0.0.1:8090"
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	out := opts.Out
+	if out == nil {
+		out = os.Stderr
+	}
+	displayURL := srv.publicURL
+	if displayURL == "" {
+		displayURL = "http://" + listener.Addr().String()
+	}
+	fmt.Fprintf(out, "listening on %s\n", listener.Addr())
+	if srv.noAuth {
+		fmt.Fprintf(out, "auth: disabled (--no-auth)\n")
+		fmt.Fprintf(out, "connect host: wireway login --server %s\n", displayURL)
+	} else {
+		fmt.Fprintf(out, "token: %s\n", srv.token)
+		fmt.Fprintf(out, "connect host: wireway login --server %s --token %s\n", displayURL, srv.token)
+	}
+	fmt.Fprintf(out, "github webhook: %s/webhooks/github (secret: %s)\n", displayURL, srv.githubSecret)
+	fmt.Fprintf(out, "linear webhook: %s/webhooks/linear (secret: %s)\n", displayURL, srv.linearSecret)
+
+	httpServer := http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- httpServer.Serve(listener) }()
+	select {
+	case <-ctx.Done():
+		deadline, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return httpServer.Shutdown(deadline)
+	case err := <-stopped:
+		return err
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if s.db.Ping(r.Context()) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		io.WriteString(w, "ok\n")
+	})
+	mux.HandleFunc("GET /v1/info", s.info)
+	mux.HandleFunc("GET /v1/auth/check", s.authCheck)
+	mux.HandleFunc("GET /v1/webhooks/github", s.githubWebhookInfo)
+	mux.HandleFunc("POST /webhooks/github", s.ingest(s.githubDelivery))
+	mux.HandleFunc("POST /webhooks/linear", s.ingest(s.linearDelivery))
+	mux.HandleFunc("POST /hooks/{hook}/{secret}", s.ingest(s.genericDelivery))
+	mux.HandleFunc("POST /v1/hooks", s.createHook)
+	mux.HandleFunc("GET /v1/stream", s.stream)
+	return http.MaxBytesHandler(mux, 25<<20)
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	if s.noAuth {
+		return true
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) == 1
+}
+
+func (s *Server) baseURL(r *http.Request) string {
+	if s.publicURL != "" {
+		return s.publicURL
+	}
+	scheme := "http"
+	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+		scheme = strings.TrimSpace(strings.Split(proto, ",")[0])
+	} else if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
+	mode := "token"
+	if s.noAuth {
+		mode = "none"
+	}
+	resp := map[string]string{
+		"mode": "self-hosted",
+		"auth": mode,
+	}
+	if s.publicURL != "" {
+		resp["public_url"] = s.publicURL
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) authCheck(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+}
+
+func (s *Server) githubWebhookInfo(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(map[string]any{
+		"url":    s.baseURL(r) + "/webhooks/github",
+		"secret": s.githubSecret,
+		"events": githubEvents,
+	})
+}
+
+type delivery struct {
+	source string
+	scope  string
+	id     string
+	events []event.Event
+}
+
+type normalizeFunc func(*http.Request, []byte) (delivery, int)
+
+func (s *Server) ingest(decode normalizeFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		batch, status := decode(r, body)
+		if status != http.StatusAccepted {
+			w.WriteHeader(status)
+			return
+		}
+		if len(batch.events) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if batch.scope == "" || batch.id == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if err := s.db.Append(r.Context(), batch.source, batch.scope, batch.id, batch.events); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+func (s *Server) githubDelivery(r *http.Request, body []byte) (delivery, int) {
+	signature, ok := strings.CutPrefix(r.Header.Get("X-Hub-Signature-256"), "sha256=")
+	if !ok || !verifyHMAC(s.githubSecret, signature, body) {
+		return delivery{}, http.StatusUnauthorized
+	}
+	kind := r.Header.Get("X-GitHub-Event")
+	scope, events, err := s.github.normalize(r.Context(), kind, body)
+	if err != nil {
+		return delivery{}, http.StatusBadGateway
+	}
+	return delivery{source: "github", scope: scope, id: r.Header.Get("X-GitHub-Delivery"), events: events}, http.StatusAccepted
+}
+
+func (s *Server) linearDelivery(r *http.Request, body []byte) (delivery, int) {
+	signature := r.Header.Get("Linear-Signature")
+	if !verifyHMAC(s.linearSecret, signature, body) {
+		return delivery{}, http.StatusUnauthorized
+	}
+	scope, events, err := normalizeLinear(body, s.linearApp)
+	if err != nil {
+		return delivery{}, http.StatusBadGateway
+	}
+	return delivery{source: "linear", scope: scope, id: r.Header.Get("Linear-Delivery"), events: events}, http.StatusAccepted
+}
+
+func (s *Server) genericDelivery(r *http.Request, body []byte) (delivery, int) {
+	scope := r.PathValue("hook")
+	name, ok := s.db.HookName(r.Context(), scope, r.PathValue("secret"))
+	if !ok {
+		return delivery{}, http.StatusUnauthorized
+	}
+	id := r.Header.Get("Idempotency-Key")
+	if id == "" {
+		id = randomSecret()
+	}
+	return delivery{
+		source: "webhook", scope: scope, id: id,
+		events: []event.Event{normalizeWebhook(name, r.Header, body)},
+	}, http.StatusAccepted
+}
+
+var hookNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+func (s *Server) createHook(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	var in struct{ Name string }
+	if json.NewDecoder(r.Body).Decode(&in) != nil || !hookNameRE.MatchString(in.Name) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	hook, secret, err := s.db.CreateHook(r.Context(), in.Name)
+	if err != nil {
+		if errors.Is(err, errConflict) {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(map[string]string{"url": s.baseURL(r) + "/hooks/" + hook + "/" + secret})
+}
+
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	cursor, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	if err != nil || cursor < 0 {
+		http.Error(w, "invalid cursor", http.StatusBadRequest)
+		return
+	}
+	floor, err := s.db.StreamFloor(r.Context())
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	ctx := conn.CloseRead(r.Context())
+	if cursor < floor {
+		if err := sendMessage(ctx, conn, event.Message{Gap: true}); err != nil {
+			return
+		}
+		cursor = floor
+	}
+	s.follow(ctx, conn, cursor)
+}
+
+func sendMessage(ctx context.Context, conn *websocket.Conn, message event.Message) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return wsjson.Write(ctx, conn, message)
+}
+
+func (s *Server) follow(ctx context.Context, conn *websocket.Conn, cursor int64) {
+	updates, stop := s.db.subscribe()
+	defer stop()
+	poll := time.NewTicker(5 * time.Second)
+	defer poll.Stop()
+	heartbeat := time.NewTicker(20 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		messages, err := s.db.Read(ctx, cursor)
+		if err != nil {
+			return
+		}
+		for _, message := range messages {
+			if err := sendMessage(ctx, conn, message); err != nil {
+				return
+			}
+			cursor = message.Seq
+		}
+		if len(messages) == batchSize {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-updates:
+		case <-poll.C:
+		case <-heartbeat.C:
+			timeout, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Ping(timeout)
+			cancel()
+			if err != nil {
+				return
+			}
+		}
+	}
+}
