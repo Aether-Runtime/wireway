@@ -52,8 +52,10 @@ try:
     # Bad token is rejected by wireway login.
     cli("login", "--server", srv_url, "--token", "wrong-token", rc=1)
 
-    # Good token succeeds, updates config.toml and token file (0600).
+    # Good token succeeds, updates config.toml (populating path when absent) and token file (0600).
+    (config / "config.toml").unlink()
     assert cli("login", "--server", srv_url, "--token", token) == srv_url
+    assert "path = ''" not in (config / "config.toml").read_text()
     assert (state / "token").read_text().strip() == token
     assert ((state / "token").stat().st_mode & 0o777) == 0o600
 

@@ -239,14 +239,33 @@ func TestPlainGitHubWebhooksAndForkFix(t *testing.T) {
 		"comment": {"body": "done", "user": {"login": "mybot[bot]"}}
 	}`, http.StatusAccepted)
 
+	// Check suite conclusions startup_failure and timed_out also emit github.check.failed.
+	postGH("check_suite", "d4", `{
+		"action": "completed",
+		"sender": {"login": "alex"},
+		"repository": {"id": 99, "full_name": "acme/forked-oss"},
+		"check_suite": {"conclusion": "startup_failure", "head_branch": "fix", "head_sha": "aaa", "app": {"name": "GitHub Actions"}, "pull_requests": [{"number": 12}]}
+	}`, http.StatusAccepted)
+	postGH("check_suite", "d5", `{
+		"action": "completed",
+		"sender": {"login": "alex"},
+		"repository": {"id": 99, "full_name": "acme/forked-oss"},
+		"check_suite": {"conclusion": "timed_out", "head_branch": "fix", "head_sha": "aaa", "app": {"name": "GitHub Actions"}, "pull_requests": [{"number": 12}]}
+	}`, http.StatusAccepted)
+
 	msgs, err := s.db.Read(ctx, 0)
-	if err != nil || len(msgs) != 3 {
-		t.Fatalf("got %d messages (err=%v), want 3", len(msgs), err)
+	if err != nil || len(msgs) != 5 {
+		t.Fatalf("got %d messages (err=%v), want 5", len(msgs), err)
 	}
-	var e1, e2, e3 event.Event
+	var e1, e2, e3, e4, e5 event.Event
 	_ = event.DecodeJSON(msgs[0].Event, &e1)
 	_ = event.DecodeJSON(msgs[1].Event, &e2)
 	_ = event.DecodeJSON(msgs[2].Event, &e3)
+	_ = event.DecodeJSON(msgs[3].Event, &e4)
+	_ = event.DecodeJSON(msgs[4].Event, &e5)
+	if e4.Type != "github.check.failed" || e5.Type != "github.check.failed" {
+		t.Fatalf("expected startup_failure and timed_out to emit github.check.failed, got %s and %s", e4.Type, e5.Type)
+	}
 
 	if e1.Type != "github.pull_request.opened" || e1.Data["head"].(event.Data)["fork"] != false {
 		t.Fatalf("expected internal PR on forked repo to have head.fork=false, got %+v", e1.Data["head"])
@@ -268,7 +287,14 @@ func TestPlainGitHubWebhooksAndForkFix(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/repos/acme/web/pulls/7/reviews/9/comments" {
-			json.NewEncoder(w).Encode([]map[string]any{{"path": "a.go", "original_line": 42, "body": "nit"}})
+			if r.Header.Get("Accept") != "application/vnd.github+json" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"path": "a.go", "original_line": 42, "body": "nit"},
+				{"path": "b.go", "position": 3, "original_position": 6, "body": "fallback"},
+			})
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -307,7 +333,7 @@ func TestPlainGitHubWebhooksAndForkFix(t *testing.T) {
 	var ev event.Event
 	_ = event.DecodeJSON(enriched[0].Event, &ev)
 	comments := ev.Data["review"].(event.Data)["comments"].([]any)
-	if len(comments) != 1 || comments[0].(event.Data)["body"] != "nit" {
+	if len(comments) != 2 || comments[0].(event.Data)["body"] != "nit" || comments[0].(event.Data)["line"] != json.Number("42") || comments[1].(event.Data)["line"] != json.Number("3") {
 		t.Fatalf("unexpected enriched comments: %v", comments)
 	}
 }

@@ -188,7 +188,12 @@ func (d ghDelivery) issue() event.Event {
 }
 
 func (d ghDelivery) failedChecks() []event.Event {
-	if d.Action != "completed" || d.Suite.Conclusion != "failure" {
+	if d.Action != "completed" {
+		return nil
+	}
+	switch d.Suite.Conclusion {
+	case "failure", "timed_out", "startup_failure":
+	default:
 		return nil
 	}
 	seen := map[int]bool{}
@@ -265,9 +270,11 @@ func (a githubAPI) review(ctx context.Context, d ghDelivery) (event.Event, error
 }
 
 type ghInlineComment struct {
-	Path, Body string
-	Line       int
-	Original   int `json:"original_line"`
+	Path, Body       string
+	Line             int
+	Original         int `json:"original_line"`
+	Position         int `json:"position"`
+	OriginalPosition int `json:"original_position"`
 }
 
 func (a githubAPI) reviewComments(ctx context.Context, d ghDelivery) ([]event.Data, error) {
@@ -281,13 +288,20 @@ func (a githubAPI) reviewComments(ctx context.Context, d ghDelivery) ([]event.Da
 			return nil, err
 		}
 		for _, comment := range batch {
-			if comment.Line == 0 {
-				comment.Line = comment.Original
+			line := comment.Line
+			if line == 0 {
+				line = comment.Original
+			}
+			if line == 0 {
+				line = comment.Position
+			}
+			if line == 0 {
+				line = comment.OriginalPosition
 			}
 			comments = append(comments, event.Data{
 				"path": comment.Path,
 				"body": comment.Body,
-				"line": comment.Line,
+				"line": line,
 			})
 		}
 		if len(batch) < pageSize {
@@ -309,6 +323,8 @@ func (a githubAPI) get(ctx context.Context, path string, out any) error {
 	if err != nil {
 		return err
 	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if a.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+a.Token)
 	}

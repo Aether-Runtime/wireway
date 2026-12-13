@@ -95,12 +95,13 @@ Run the built-in SQLite event server from the same `wireway` binary. It generate
 wireway serve --listen 127.0.0.1:8090 --public-url https://hooks.example.com
 ```
 
-**On a laptop** using a quick tunnel:
+**On a laptop** using a quick tunnel (`cloudflared`, `ngrok`, or Tailscale Funnel):
 
 ```sh
 cloudflared tunnel --url http://127.0.0.1:8090
-# Use the printed https://<random>.trycloudflare.com address:
-wireway serve --listen 127.0.0.1:8090 --public-url https://<random>.trycloudflare.com
+# Or: ngrok http 8090
+# Use the printed HTTPS address:
+wireway serve --listen 127.0.0.1:8090 --public-url https://<your-tunnel-host>
 ```
 
 `wireway serve` prints a copy-pasteable login command and webhook endpoints. Point your host at it and wire up a GitHub repository in two commands:

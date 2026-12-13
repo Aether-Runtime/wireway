@@ -81,6 +81,13 @@ func (o options) login(cfg check.Config) int {
 	if err != nil {
 		return o.fail(1, err)
 	}
+	saveServer := func() error {
+		cfg.Server = server
+		if cfg.Path == "" {
+			cfg.Path = os.Getenv("PATH")
+		}
+		return cfg.Save()
+	}
 	switch info.Auth {
 	case "none":
 		token := o.get("token")
@@ -94,8 +101,7 @@ func (o options) login(cfg check.Config) int {
 		} else {
 			_ = os.Remove(check.State() + "/token")
 		}
-		cfg.Server = server
-		if err := cfg.Save(); err != nil {
+		if err := saveServer(); err != nil {
 			return o.fail(1, err)
 		}
 		return o.show(server)
@@ -113,15 +119,13 @@ func (o options) login(cfg check.Config) int {
 		if err := check.Write(check.State()+"/token", []byte(token)); err != nil {
 			return o.fail(1, err)
 		}
-		cfg.Server = server
-		if err := cfg.Save(); err != nil {
+		if err := saveServer(); err != nil {
 			return o.fail(1, err)
 		}
 		return o.show(server)
 	default:
 		if o.has("server") {
-			cfg.Server = server
-			if err := cfg.Save(); err != nil {
+			if err := saveServer(); err != nil {
 				return o.fail(1, err)
 			}
 		}
