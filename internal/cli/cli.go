@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"wireway/event"
 	"wireway/internal/daemon"
@@ -96,17 +98,19 @@ func (o options) serve(args []string) int {
 		return os.Getenv(env)
 	}
 	noAuth := o.has("no-auth") || os.Getenv("WIREWAY_NO_AUTH") == "1" || strings.EqualFold(os.Getenv("WIREWAY_NO_AUTH"), "true")
+	ghToken, ghSource := resolveGitHubToken()
 	opts := serve.Options{
-		Listen:       envOr("listen", "WIREWAY_LISTEN"),
-		PublicURL:    envOr("public-url", "WIREWAY_PUBLIC_URL"),
-		DBPath:       envOr("db", "WIREWAY_DB"),
-		Token:        envOr("token", "WIREWAY_TOKEN"),
-		NoAuth:       noAuth,
-		GitHubSecret: os.Getenv("GITHUB_WEBHOOK_SECRET"),
-		GitHubToken:  os.Getenv("GITHUB_TOKEN"),
-		GitHubBot:    os.Getenv("GITHUB_BOT"),
-		LinearSecret: os.Getenv("LINEAR_WEBHOOK_SECRET"),
-		LinearApp:    os.Getenv("LINEAR_APP_ID"),
+		Listen:            envOr("listen", "WIREWAY_LISTEN"),
+		PublicURL:         envOr("public-url", "WIREWAY_PUBLIC_URL"),
+		DBPath:            envOr("db", "WIREWAY_DB"),
+		Token:             envOr("token", "WIREWAY_TOKEN"),
+		NoAuth:            noAuth,
+		GitHubSecret:      os.Getenv("GITHUB_WEBHOOK_SECRET"),
+		GitHubToken:       ghToken,
+		GitHubTokenSource: ghSource,
+		GitHubBot:         os.Getenv("GITHUB_BOT"),
+		LinearSecret:      os.Getenv("LINEAR_WEBHOOK_SECRET"),
+		LinearApp:         os.Getenv("LINEAR_APP_ID"),
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -114,6 +118,22 @@ func (o options) serve(args []string) int {
 		return o.fail(1, err)
 	}
 	return 0
+}
+
+func resolveGitHubToken() (string, string) {
+	if token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); token != "" {
+		return token, "GITHUB_TOKEN"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "gh", "auth", "token").Output()
+	if err != nil {
+		return "", ""
+	}
+	if token := strings.TrimSpace(string(out)); token != "" {
+		return token, "gh auth token"
+	}
+	return "", ""
 }
 
 func (o options) schema(kind string) int {

@@ -110,9 +110,9 @@ wireway login --server https://hooks.example.com --token <token>
 wireway hook github owner/repo
 ```
 
-`wireway hook github` uses `gh api` to create the repository webhook with your server's URL, secret and required events (`issues`, `pull_request`, `pull_request_review`, `issue_comment`, `check_suite`). Set `GITHUB_TOKEN` on `wireway serve` if you also want inline PR review comments and PR metadata enriched on comment events.
+`wireway hook github` uses `gh api` to create the repository webhook with your server's URL, secret and required events (`issues`, `pull_request`, `pull_request_review`, `issue_comment`, `check_suite`). To enrich inline PR review comments and PR comment metadata, `wireway serve` uses `GITHUB_TOKEN` when set and otherwise falls back to `gh auth token`.
 
-For localhost or Tailscale setups where the network handles access control, pass `--no-auth` to `wireway serve` and run `wireway login --server http://127.0.0.1:8090` (or set `server` directly in `config.toml` with no token).
+For localhost or Tailscale setups where the network handles access control, pass `--no-auth` to `wireway serve` (only allowed on loopback or Tailscale listen addresses, and refused when `--public-url` is set) and run `wireway login --server http://127.0.0.1:8090` (or set `server` directly in `config.toml` with no token).
 
 ```toml
 shell = "/bin/sh"

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,19 +34,54 @@ var githubEvents = []string{
 }
 
 type Options struct {
-	Listen       string
-	PublicURL    string
-	DBPath       string
-	Token        string
-	NoAuth       bool
-	GitHubSecret string
-	GitHubToken  string
-	GitHubBot    string
-	GitHubBase   string
-	GitHubClient *http.Client
-	LinearSecret string
-	LinearApp    string
-	Out          io.Writer
+	Listen            string
+	PublicURL         string
+	DBPath            string
+	Token             string
+	NoAuth            bool
+	GitHubSecret      string
+	GitHubToken       string
+	GitHubTokenSource string
+	GitHubBot         string
+	GitHubBase        string
+	GitHubClient      *http.Client
+	LinearSecret      string
+	LinearApp         string
+	Out               io.Writer
+}
+
+var (
+	tailscaleIPv4 = netip.MustParsePrefix("100.64.0.0/10")
+	tailscaleIPv6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+)
+
+func isTailscaleAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return tailscaleIPv4.Contains(addr) || tailscaleIPv6.Contains(addr)
+}
+
+func validateNoAuth(listen, publicURL string) error {
+	if strings.TrimSpace(publicURL) != "" {
+		return errors.New("--no-auth cannot be used with --public-url")
+	}
+	if listen == "" {
+		listen = "127.0.0.1:8090"
+	}
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return fmt.Errorf("--no-auth invalid listen address %q: %w", listen, err)
+	}
+	if host == "" {
+		return fmt.Errorf("--no-auth requires a loopback or Tailscale listen address (got %q)", listen)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || (!addr.IsLoopback() && !isTailscaleAddr(addr)) {
+		return fmt.Errorf("--no-auth requires a loopback or Tailscale listen address (got %q)", listen)
+	}
+	return nil
 }
 
 type Server struct {
@@ -60,6 +96,11 @@ type Server struct {
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
+	if opts.NoAuth {
+		if err := validateNoAuth(opts.Listen, opts.PublicURL); err != nil {
+			return nil, err
+		}
+	}
 	dbPath := opts.DBPath
 	if dbPath == "" {
 		dbPath = filepath.Join(check.State(), "server.db")
@@ -143,6 +184,14 @@ func Serve(ctx context.Context, opts Options) error {
 		fmt.Fprintf(out, "connect host: wireway login --server %s --token %s\n", displayURL, srv.token)
 	}
 	fmt.Fprintf(out, "github webhook: %s/webhooks/github (secret: %s)\n", displayURL, srv.githubSecret)
+	switch {
+	case opts.GitHubTokenSource != "":
+		fmt.Fprintf(out, "github api: using %s\n", opts.GitHubTokenSource)
+	case opts.GitHubToken != "":
+		fmt.Fprintf(out, "github api: configured\n")
+	default:
+		fmt.Fprintf(out, "github api: unauthenticated (set GITHUB_TOKEN or run gh auth login for inline review comments)\n")
+	}
 	fmt.Fprintf(out, "linear webhook: %s/webhooks/linear (secret: %s)\n", displayURL, srv.linearSecret)
 
 	httpServer := http.Server{

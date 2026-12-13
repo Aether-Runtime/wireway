@@ -28,3 +28,17 @@ jobs:
             go.sum
             server/go.sum
       - run: make verify
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            go.sum
+            server/go.sum
+      - run: make vet check test

@@ -7,6 +7,18 @@ def free_port():
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
+# Fake gh binary: handles both `gh auth token` (fallback for serve) and `gh api` (for hook github).
+hook_dump = base / "gh_hook.json"
+script(
+    "gh",
+    f'''if [ "$1" = "auth" ] && [ "$2" = "token" ]; then
+  echo "gho_from_gh_cli"
+  exit 0
+fi
+cat > "{hook_dump}"
+echo '{{"id": 777}}' ''',
+)
+
 # 1. Start wireway serve with auto-generated token and webhook secrets.
 port = free_port()
 srv_url = f"http://127.0.0.1:{port}"
@@ -32,6 +44,8 @@ def read_log():
 try:
     wait(lambda: "linear webhook:" in read_log())
     banner = read_log()
+    assert "github api: using gh auth token" in banner, banner
+    assert "gho_from_gh_cli" not in banner, "gh token leaked to banner"
     token = re.search(r"token: (\S+)", banner).group(1)
     gh_secret = re.search(r"github webhook: \S+ \(secret: ([^)]+)\)", banner).group(1)
 
@@ -43,9 +57,7 @@ try:
     assert (state / "token").read_text().strip() == token
     assert ((state / "token").stat().st_mode & 0o777) == 0o600
 
-    # Test wireway hook github using a fake gh binary.
-    hook_dump = base / "gh_hook.json"
-    script("gh", f'cat > "{hook_dump}"\necho \'{{"id": 777}}\'')
+    # Test wireway hook github using the fake gh binary.
     hook_out = cli("hook", "github", "acme/web")
     assert hook_out == srv_url + "/webhooks/github"
     assert gh_secret not in hook_out
@@ -93,7 +105,11 @@ finally:
     srv.wait(timeout=10)
     log_file.close()
 
-# 2. Test wireway serve --no-auth (localhost / Tailscale mode, zero tokens).
+# 2. Verify --no-auth refuses --public-url and non-loopback/non-Tailscale addresses.
+cli("serve", "--no-auth", "--public-url", "https://hooks.example.com", "--db", str(base / "bad.db"), rc=1)
+cli("serve", "--no-auth", "--listen", "0.0.0.0:8090", "--db", str(base / "bad.db"), rc=1)
+
+# 3. Test wireway serve --no-auth on loopback (localhost / Tailscale mode, zero tokens).
 port2 = free_port()
 srv2_url = f"http://127.0.0.1:{port2}"
 srv2_log = base / "serve2.log"
@@ -102,7 +118,6 @@ srv2 = subprocess.Popen(
     [
         "wireway", "serve",
         "--listen", f"127.0.0.1:{port2}",
-        "--public-url", srv2_url,
         "--db", str(base / "serve2.db"),
         "--no-auth",
     ],

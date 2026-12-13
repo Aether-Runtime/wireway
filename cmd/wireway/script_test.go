@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -30,7 +31,7 @@ func TestScript(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
-	testscript.Run(t, testscript.Params{
+	params := testscript.Params{
 		Dir: "testdata/script",
 		Setup: func(env *testscript.Env) error {
 			server := httptest.NewServer(&eventLog{})
@@ -42,7 +43,16 @@ func TestScript(t *testing.T) {
 			env.Setenv("GORACE", os.Getenv("GORACE"))
 			return nil
 		},
-	})
+	}
+	if runtime.GOOS == "darwin" && len(os.TempDir()) > 30 {
+		dir, err := os.MkdirTemp("/tmp", "ww-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		params.WorkdirRoot = dir
+	}
+	testscript.Run(t, params)
 }
 
 type eventLog struct {

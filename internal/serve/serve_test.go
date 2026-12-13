@@ -140,6 +140,42 @@ func TestNoAuthMode(t *testing.T) {
 	}
 }
 
+func TestNoAuthRestrictions(t *testing.T) {
+	ctx := context.Background()
+	rejected := []Options{
+		{DBPath: ":memory:", NoAuth: true, PublicURL: "https://hooks.example.com"},
+		{DBPath: ":memory:", NoAuth: true, Listen: ":8090"},
+		{DBPath: ":memory:", NoAuth: true, Listen: "0.0.0.0:8090"},
+		{DBPath: ":memory:", NoAuth: true, Listen: "[::]:8090"},
+		{DBPath: ":memory:", NoAuth: true, Listen: "192.168.1.20:8090"},
+		{DBPath: ":memory:", NoAuth: true, Listen: "hooks.example.com:8090"},
+	}
+	for _, opts := range rejected {
+		s, err := Open(ctx, opts)
+		if err == nil {
+			s.Close()
+			t.Fatalf("expected --no-auth refusal for %+v", opts)
+		}
+	}
+
+	allowed := []string{
+		"",
+		"127.0.0.1:8090",
+		"[::1]:8090",
+		"localhost:8090",
+		"100.64.0.1:8090",
+		"100.127.255.254:8090",
+		"[fd7a:115c:a1e0::1]:8090",
+	}
+	for _, listen := range allowed {
+		s, err := Open(ctx, Options{DBPath: ":memory:", NoAuth: true, Listen: listen})
+		if err != nil {
+			t.Fatalf("expected --no-auth allowed for %q, got %v", listen, err)
+		}
+		s.Close()
+	}
+}
+
 func TestPlainGitHubWebhooksAndForkFix(t *testing.T) {
 	ctx := context.Background()
 

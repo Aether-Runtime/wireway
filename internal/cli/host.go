@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"wireway/internal/check"
 )
@@ -91,8 +92,7 @@ func install(path string) error {
 		if err := check.Write(path, []byte(plist)); err != nil {
 			return err
 		}
-		runServiceCommand("launchctl", "bootout", launchDomain()+"/org.wireway.daemon")
-		return runServiceCommand("launchctl", "bootstrap", launchDomain(), path)
+		return bootstrapLaunchd(path)
 	}
 	if err := check.Write(path, []byte(fmt.Sprintf(systemdUnit, exe))); err != nil {
 		return err
@@ -101,6 +101,30 @@ func install(path string) error {
 		return err
 	}
 	return runServiceCommand("systemctl", "--user", "enable", "--now", "wireway.service")
+}
+
+func bootstrapLaunchd(path string) error {
+	target := launchDomain() + "/org.wireway.daemon"
+	if exec.Command("launchctl", "bootout", target).Run() == nil {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if exec.Command("launchctl", "print", target).Run() != nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	var out []byte
+	var err error
+	for range 15 {
+		out, err = exec.Command("launchctl", "bootstrap", launchDomain(), path).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	os.Stderr.Write(out)
+	return err
 }
 
 func uninstall(path string) error {
