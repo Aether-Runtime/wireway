@@ -37,4 +37,4 @@ fi
 
 cleanup="$bin/remove-worktree-if-safe"
 subscribe "$merged" --once --until "$closed" -- "$cleanup" '{dir}' '{head.sha}'
-subscribe "$closed" --once --until "$merged" -- "$cleanup" '{dir}'
+subscribe "$closed" --once --until "$merged" -- "$cleanup" '{dir}' '{head.sha}'

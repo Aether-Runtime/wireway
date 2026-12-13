@@ -17,10 +17,10 @@ status=$(git status --porcelain) || skip "unverifiable"
 [ -z "$status" ] || skip "dirty"
 
 if [ "$#" -gt 1 ]; then
-  merged_head=$2
-  [ -n "$merged_head" ] || skip "missing PR head"
+  pr_head=$2
+  [ -n "$pr_head" ] || skip "missing PR head"
   local_head=$(git rev-parse --verify HEAD) || skip "unverifiable"
-  [ "$local_head" = "$merged_head" ] || skip "HEAD differs from merged PR"
+  [ "$local_head" = "$pr_head" ] || skip "HEAD differs from PR"
 else
   upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || echo origin/main)
   git merge-base --is-ancestor HEAD "$upstream" 2>/dev/null || skip "unpushed or unverifiable"

@@ -104,8 +104,7 @@ for s in listen:
         assert set(s["until"]) == {closed, merge}
     else:
         assert s["once"] and len(s["until"]) == 1
-        expected_args = ["{dir}", "{head.sha}"] if s["type"] == merge else ["{dir}"]
-        assert s["command"][1:] == expected_args
+        assert s["command"][1:] == ["{dir}", "{head.sha}"]
 deliver("pull_request", "closed", number=131)
 deliver("check_suite", "completed", actor="app[bot]")
 wait(lambda: len(external()) == 3)
