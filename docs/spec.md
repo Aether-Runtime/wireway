@@ -547,8 +547,8 @@ fi
 # Cleanup fires on whichever ending comes first; each subscription expires on
 # the other, so none is left behind. For a PR that already ended, catch-up
 # delivers its ending after this run, so cleanup still happens.
-sub github.pull_request.merged --once --until github.pull_request.closed -- "$cleanup" {dir}
-sub github.pull_request.closed --once --until github.pull_request.merged -- "$cleanup" {dir}
+sub github.pull_request.merged --once --until github.pull_request.closed -- "$cleanup" '{dir}' '{head.sha}'
+sub github.pull_request.closed --once --until github.pull_request.merged -- "$cleanup" '{dir}' '{head.sha}'
 ```
 
 Deliveries run `agent-turn` too. It passes the event to `claude-thread` on stdin, so the same conversation reads the review or CI failure as its next prompt, and every resumed turn re-checks the PR just like the first one. If `follow-pr` fails, the run fails and shows in `wireway runs`. The next turn retries it, or you can retry it now without running the agent: `wireway run --dir ~/wt/web/lin-45 --thread LIN-45 -- ~/.config/wireway/bin/follow-pr`.
@@ -577,30 +577,46 @@ Cleanup comes from `follow-pr` above: a `--once` subscription in the agent's own
 
 The review recipe can run `follow-pr` at the end of its `run` the same way. The script keeps anything with unsaved work or other activity:
 
-```bash
+```sh
 #!/bin/sh
 # examples/bin/remove-worktree-if-safe: retire a finished worktree.
 # Skips anything busy, dirty, unpushed or unverifiable, and never deletes:
 # `git worktree move` moves it, ignored files included, into a trash folder with
 # its git metadata intact, so `git worktree move` can bring it back. Its branch
 # stays checked out there until you remove it with `git worktree remove`.
-set -e
-dir="$1"
+set -eu
+
+dir=$1
+
+skip() {
+  printf '%s: %s\n' "$1" "$dir"
+  exit 0
+}
+
 [ -d "$dir" ] || exit 0
-[ "$(wireway runs --dir "$dir" --active --count)" = 0 ] || { echo "busy: $dir"; exit 0; }
+active=$(wireway runs --dir "$dir" --active --count) || skip "unverifiable"
+[ "$active" = 0 ] || skip "busy"
+
 cd "$dir"
-[ -z "$(git status --porcelain)" ] || { echo "dirty: $dir"; exit 0; }
-upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || echo origin/main)
-# Fails, and so skips, both when HEAD has unpushed commits and when git
-# cannot check (the upstream ref is missing).
-git merge-base --is-ancestor HEAD "$upstream" 2>/dev/null || {
-  echo "unpushed or unverifiable: $dir"; exit 0; }
+status=$(git status --porcelain) || skip "unverifiable"
+[ -z "$status" ] || skip "dirty"
+
+if [ "$#" -gt 1 ]; then
+  pr_head=$2
+  [ -n "$pr_head" ] || skip "missing PR head"
+  local_head=$(git rev-parse --verify HEAD) || skip "unverifiable"
+  [ "$local_head" = "$pr_head" ] || skip "HEAD differs from PR"
+else
+  upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || echo origin/main)
+  git merge-base --is-ancestor HEAD "$upstream" 2>/dev/null || skip "unpushed or unverifiable"
+fi
+
 common=$(git rev-parse --path-format=absolute --git-common-dir)
-cd /
 trash="$HOME/.local/share/wireway/trash"
+destination="$trash/$(basename "$dir")-$(date +%Y%m%d%H%M%S)-${WIREWAY_RUN:-$$}"
+cd /
 mkdir -p "$trash"
-git --git-dir="$common" worktree move "$dir" \
-  "$trash/$(basename "$dir")-$(date +%Y%m%d%H%M%S)"
+git --git-dir="$common" worktree move "$dir" "$destination"
 ```
 
 ### By hand
