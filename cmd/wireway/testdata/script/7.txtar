@@ -1,0 +1,9 @@
+exec python3 $HARNESS case.py
+-- case.py --
+checkmatch('match = { author = { is = "me" } }')
+finished()
+stop()
+configure(user="")
+start()
+emit()
+assert len(jobs()) == 1

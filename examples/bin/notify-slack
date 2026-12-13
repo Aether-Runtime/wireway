@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+jq -n --arg run "$1" --arg reason "$2" '{text: ("Run " + $run + " failed: " + $reason)}' |
+  curl -fsS -H 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL"

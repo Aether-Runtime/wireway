@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+schedule()
+add("wireway.run.failed", name="observer")
+start()
+cli("run", "--", "false", rc=1)
+assert len(finished(3)) == 3
+assert all(not e["actor"]["self"] for e in events())

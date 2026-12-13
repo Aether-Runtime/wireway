@@ -1,0 +1,5 @@
+exec python3 $HARNESS case.py
+-- case.py --
+catch()
+a, b = finished(2)
+assert output(b) == "caught\n" and a["ended"] <= b["started"]

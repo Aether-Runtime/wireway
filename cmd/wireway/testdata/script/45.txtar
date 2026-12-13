@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+(state / "token").unlink()
+schedule()
+start()
+assert not js("status")["red"] and finished()[0]["status"] == "done"

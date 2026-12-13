@@ -1,0 +1,13 @@
+exec python3 $HARNESS case.py
+-- case.py --
+configure(shell=script("wrapper", 'echo "$2" >> "$HOME/log"; exec /bin/sh "$@"'))
+add(
+    cmd="wireway on " + review + " -- echo next",
+    extra='dir="~/wireway/new"\nensure="mkdir {dir}"\nrequires=[{check="true"}]',
+)
+start()
+emit()
+finished()
+emit(review)
+finished(2)
+assert len((home / "log").read_text().splitlines()) == 4

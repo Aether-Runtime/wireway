@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add()
+start()
+emit(self=True)
+assert len(events()) == 1 and not jobs()

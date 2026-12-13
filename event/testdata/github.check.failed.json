@@ -1,0 +1,18 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV507",
+  "type": "github.check.failed",
+  "source": "github",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "alex",
+    "self": false
+  },
+  "subject": "github:acme/web@abc123",
+  "data": {
+    "name": "CI",
+    "branch": "feat/retry",
+    "sha": "abc123",
+    "pr": 130
+  },
+  "repo": "acme/web"
+}

@@ -1,0 +1,17 @@
+exec python3 $HARNESS case.py
+-- case.py --
+configure(1)
+start()
+detach(
+    """
+id=$(wireway run --thread "$WIREWAY_THREAD" --detach -- touch child)
+wireway runs wait "$id"
+test "$?" = 78 && test ! -f child
+""",
+    "--thread",
+    "A",
+)
+parent, child = finished(2)
+assert parent["status"] == child["status"] == "done"
+assert child["turn"] == parent["turn"] + 1
+assert child["started"] >= parent["ended"]

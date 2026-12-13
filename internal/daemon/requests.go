@@ -1,0 +1,197 @@
+package daemon
+
+import (
+	"fmt"
+	"io"
+	"time"
+
+	"wireway/event"
+	"wireway/internal/render"
+	"wireway/internal/run"
+	"wireway/internal/store"
+)
+
+func (d *Daemon) request(req *Request, stdin io.Reader) Frame {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	defer d.dispatch()
+	switch req.Op {
+	case "reload":
+		return reply(d.reload(true))
+	case "triggers":
+		d.reload(true)
+		return d.triggerList()
+	case "status":
+		d.reload(false)
+		return d.status()
+	case "test":
+		d.reload(false)
+		return d.preview(*req)
+	case "replay":
+		d.reload(false)
+		return d.replay(req.ID)
+	case "on":
+		return d.register(*req)
+	case "subs":
+		return reply(d.subs())
+	case "rm":
+		if !d.db.RemoveSubscription(req.ID) {
+			return problem(64, "unknown subscription")
+		}
+		return reply(req.ID)
+	case "runs":
+		return d.listRuns(*req)
+	case "run":
+		return d.manual(req, stdin)
+	case "cancel", "log", "wait":
+		return d.control(*req)
+	default:
+		return problem(64, fmt.Sprintf("unknown operation %q", req.Op))
+	}
+}
+
+func (d *Daemon) status() Frame {
+	return reply(map[string]any{
+		"daemon":            "running",
+		"connections":       d.cfg.Identities,
+		"stream":            d.stream,
+		"gap":               d.db.Get("gap") == "true",
+		"queued":            d.db.QueuedIDs(),
+		"running":           len(d.active),
+		"red":               d.red,
+		"skipped_schedules": d.db.SkippedSchedules(),
+		"config_error":      d.configError,
+		"skipped_events":    d.db.SkippedEvents(),
+	})
+}
+
+func (d *Daemon) triggerList() Frame {
+	result := make([]map[string]string, 0, len(d.triggers))
+	for _, spec := range d.triggers {
+		status := "green"
+		if d.red[spec.Name] != "" {
+			status = "red"
+		}
+		result = append(result, map[string]string{
+			"name":     spec.Name,
+			"status":   status,
+			"reason":   d.red[spec.Name],
+			"last_run": d.db.LastRun(spec.Name),
+		})
+	}
+	return reply(result)
+}
+
+func (d *Daemon) preview(req Request) Frame {
+	raw := req.Event
+	if raw == nil {
+		raw = d.db.Event(req.ID)
+	}
+	var e event.Event
+	if event.DecodeJSON(raw, &e) != nil {
+		return problem(64, "invalid event")
+	}
+	for _, spec := range d.triggers {
+		if spec.Name != req.Trigger {
+			continue
+		}
+		if !d.matches(spec, e) {
+			return reply(map[string]bool{"matches": false})
+		}
+		job, reason := d.prepare(spec, e, raw)
+		if reason != "" {
+			return problem(78, reason)
+		}
+		return d.previewJob(job)
+	}
+	return problem(64, "unknown trigger")
+}
+
+func (d *Daemon) previewJob(job run.Job) Frame {
+	dir, _, err := render.Resolve(job.Dir, d.cfg.Roots)
+	if err != nil {
+		return problem(78, err.Error())
+	}
+	job.Dir = dir
+	plan, err := job.Plan()
+	if err != nil {
+		return problem(78, err.Error())
+	}
+	var checks []map[string]any
+	for _, req := range plan.Requirements {
+		if req.Kind == "check" {
+			checks = append(checks, map[string]any{"check": req.Check.Source, "env": req.Check.Env})
+		}
+	}
+	return reply(map[string]any{
+		"matches":    true,
+		"dir":        dir,
+		"thread":     job.Thread,
+		"checks":     checks,
+		"run":        plan.Main.Source,
+		"env":        plan.Main.Env,
+		"ensure":     plan.Ensure.Source,
+		"ensure_env": plan.Ensure.Env,
+		"red":        d.red[job.Trigger],
+	})
+}
+
+func (d *Daemon) replay(id string) Frame {
+	raw := d.db.Event(id)
+	if len(raw) == 0 {
+		return problem(64, "unknown event")
+	}
+	var err error
+	d.db.Atomic(func() { err = d.ingest(raw, true) })
+	if err != nil {
+		return problem(64, err.Error())
+	}
+	return reply(id)
+}
+
+func (d *Daemon) register(req Request) Frame {
+	var id string
+	var err error
+	d.db.Atomic(func() { id, err = d.subscribe(req.Sub, req.Parent, req.Since) })
+	if err == render.ErrBadDir {
+		return problem(78, err.Error())
+	}
+	if err != nil {
+		return problem(64, err.Error())
+	}
+	return reply(id)
+}
+
+func parseSince(value string) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, nil
+	}
+	if duration, err := time.ParseDuration(value); err == nil {
+		return time.Now().Add(-duration), nil
+	}
+	if at, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return at, nil
+	}
+	return time.Parse(time.DateOnly, value)
+}
+
+func (d *Daemon) listRuns(req Request) Frame {
+	since, err := parseSince(req.Since)
+	if err != nil {
+		return problem(64, "invalid --since")
+	}
+	if req.Dir != "" {
+		req.Dir, err = render.Canonical(req.Dir)
+		if err != nil {
+			return problem(78, "bad_dir")
+		}
+	}
+	jobs := d.db.History(store.RunFilter{
+		Trigger: req.Trigger, Since: since,
+		Active: req.Active, ExcludeID: req.Parent, Dir: req.Dir,
+	})
+	if req.Count {
+		return reply(len(jobs))
+	}
+	return reply(jobs)
+}

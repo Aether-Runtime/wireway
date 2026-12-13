@@ -1,0 +1,142 @@
+package daemon
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"wireway/event"
+	"wireway/internal/check"
+	"wireway/internal/store"
+	"wireway/internal/trigger"
+)
+
+func configFingerprint(files []string) string {
+	h := sha256.New()
+	for _, path := range files {
+		info, err := os.Lstat(path)
+		if err != nil {
+			fmt.Fprintf(h, "%q %v ", path, err)
+			continue
+		}
+		fmt.Fprintf(h, "%q %v ", path, info.Mode())
+		if info.Mode()&os.ModeSymlink != 0 && path != check.ConfigDir()+"/secrets.toml" {
+			info, err = os.Stat(path)
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		fmt.Fprintf(h, "%d %v ", len(data), err)
+		h.Write(data)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func (d *Daemon) reload(force bool) []trigger.Problem {
+	base := check.ConfigDir()
+	files, _ := filepath.Glob(base + "/triggers/*.toml")
+	fingerprint := configFingerprint(append(files, base+"/config.toml", base+"/secrets.toml", check.State()+"/token"))
+	if !force && fingerprint == d.configHash {
+		return nil
+	}
+	d.configHash = fingerprint
+	d.loadHost()
+	token := check.Token()
+	d.signedIn = token != ""
+	problems := d.loadTriggers(files)
+	d.db.Atomic(d.recordRedTriggers)
+	d.configureStream(d.cfg.Server, token)
+	return problems
+}
+
+func (d *Daemon) loadHost() {
+	cfg, err := check.Read()
+	secrets, secretErr := check.Secrets()
+	d.configError = ""
+	if err != nil {
+		d.configError = err.Error()
+		if len(cfg.Roots) == 0 {
+			cfg.Roots = []string{"~/wireway"}
+		}
+		cfg.Max = 1
+	} else if secretErr != nil {
+		d.configError = secretErr.Error()
+	}
+	d.cfg = cfg
+	d.secrets = secrets
+}
+
+func (d *Daemon) loadTriggers(paths []string) []trigger.Problem {
+	d.triggers = nil
+	d.red = map[string]string{}
+	d.invalid = map[string]bool{}
+	host := d.hostProblems()
+	problems := []trigger.Problem{}
+	for _, path := range paths {
+		spec, issues := trigger.Read(path)
+		if len(issues) > 0 {
+			spec.Schedule = nil
+			d.invalid[spec.Name] = true
+			var reasons []string
+			for _, issue := range issues {
+				reasons = append(reasons, issue.String())
+			}
+			d.red[spec.Name] = strings.Join(reasons, ", ")
+		} else {
+			for _, msg := range d.checkTrigger(spec, host) {
+				issues = append(issues, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
+			}
+		}
+		problems = append(problems, issues...)
+		d.triggers = append(d.triggers, spec)
+	}
+	return problems
+}
+
+func (d *Daemon) hostProblems() []string {
+	host := d.cfg.Host()
+	if d.configError != "" {
+		host = append(host, d.configError)
+	}
+	return host
+}
+
+func (d *Daemon) checkTrigger(spec trigger.Trigger, host []string) []string {
+	problems := d.cfg.Check(spec, d.secrets, d.signedIn)
+	if len(host)+len(problems) == 0 {
+		delete(d.red, spec.Name)
+	} else {
+		d.red[spec.Name] = strings.Join(slices.Concat(host, problems), ", ")
+	}
+	return problems
+}
+
+func (d *Daemon) ready(spec trigger.Trigger) bool {
+	if d.invalid[spec.Name] {
+		return false
+	}
+	previous := d.red[spec.Name]
+	d.checkTrigger(spec, d.hostProblems())
+	if previous != d.red[spec.Name] {
+		d.db.Atomic(d.recordRedTriggers)
+	}
+	return d.red[spec.Name] == ""
+}
+
+func (d *Daemon) recordRedTriggers() {
+	previous := store.Decode[map[string]string](d.db.Get("red"))
+	d.db.Set("red", string(store.JSON(d.red)))
+	for _, spec := range d.triggers {
+		name := spec.Name
+		reason := d.red[name]
+		if reason == "" || previous[name] != "" {
+			continue
+		}
+		notice := event.New("wireway.trigger.red", "wireway:"+name, event.Data{"trigger": name, "reason": reason})
+		d.ingest(store.JSON(notice), false)
+	}
+}

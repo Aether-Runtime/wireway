@@ -1,0 +1,8 @@
+on = "github.issue.labeled"
+match = { repo = "acme/web", label = "agent" }
+dir = "~/wt/web/issue-{number}"
+ensure = "~/.config/wireway/bin/create-worktree ~/code/web issue-{number} {dir}"
+thread = "{repo}#{number}"
+run = "~/.config/wireway/bin/agent-turn {thread} \"$(cat ~/.config/wireway/prompts/implement.md)\""
+requires = [{ cli = "claude" }, { cli = "gh" }]
+limits = { time = "3h" }

@@ -1,0 +1,19 @@
+exec python3 $HARNESS case.py
+-- case.py --
+once = "schedule = { at = 2020-01-01T00:00:00Z }"
+recurring = 'schedule = { cron = "* * * * *" }'
+for schedule_type, field in [
+    (once, "cron"),
+    (once, "data.cron"),
+    (recurring, "data.at"),
+]:
+    path = add("schedule", cmd="echo {" + field + "}", extra=schedule_type)
+    assert field in cli("check", "--static", path, rc=1)
+cli(
+    "check",
+    "--static",
+    add("schedule", cmd="echo {cron} {data.cron} {at}", extra=recurring),
+)
+cli("check", "--static", add("schedule", cmd="echo {data.at} {at}", extra=once))
+start()
+assert output(finished()[0]).startswith("2020-01-01T00:00:00Z ")

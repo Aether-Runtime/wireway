@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+on(cmd="echo {title}")
+for n in [3, 1, 2]:
+    emit(review, title=str(n), at=f"2026-01-0{n}T00:00:00Z")
+assert [output(j).strip() for j in finished(3)] == ["3", "1", "2"]

@@ -1,0 +1,5 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+cli("run", "--", "touch", "{missing.field}", rc=78)
+refuse("missing_field")

@@ -1,0 +1,4 @@
+exec python3 $HARNESS case.py
+-- case.py --
+catch("--since now")
+assert len(finished()) == 1 and len(subs()) == 1

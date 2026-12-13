@@ -1,0 +1,11 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+env = cli("run", "--", "env")
+keys = {v.partition("=")[0] for v in env.splitlines()}
+assert "FOO" not in keys and "WIREWAY_THREAD" in keys
+assert all(
+    k.startswith("WIREWAY_")
+    or k in "HOME USER LOGNAME PATH SHELL LANG LC_ALL TZ TMPDIR TERM PWD".split()
+    for k in keys
+)

@@ -1,0 +1,14 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(cmd="wireway on " + review + " -- echo next")
+start()
+emit()
+a = finished()[0]
+s = subs()[0]
+assert (
+    s["thread"] == a["thread"]
+    and s["dir"] == a["dir"]
+    and s["match"]["repo"] == "acme/web"
+)
+emit(review, repo_name="other/project")
+assert len(jobs()) == 1

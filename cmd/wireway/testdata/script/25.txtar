@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+race(1)
+stop()
+for p in ["a", "b", "release"]:
+    Path(p).unlink()
+race(2)

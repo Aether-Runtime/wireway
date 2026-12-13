@@ -1,0 +1,24 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV518",
+  "type": "wireway.run.failed",
+  "source": "wireway",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "wireway",
+    "self": false
+  },
+  "subject": "wireway:run_01KBP30HT413SV0K834TGZV5XM",
+  "data": {
+    "run": "run_01KBP30HT413SV0K834TGZV5XM",
+    "trigger": "example",
+    "dir": "/home/user/wireway/example",
+    "status": "failed",
+    "exit_code": 3,
+    "cause": "manual",
+    "depth": 0,
+    "thread": "fe5bf075-bfa9-4313-873e-a85ea359d485",
+    "output_tail": "ok\n",
+    "reason": "exit_nonzero"
+  },
+  "repo": "acme/web"
+}

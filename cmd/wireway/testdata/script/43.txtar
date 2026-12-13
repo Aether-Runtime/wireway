@@ -1,0 +1,17 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add("schedule", extra='schedule={cron="* * * * *"}')
+start()
+stop()
+with sqlite3.connect(state / "wireway.db") as db:
+    db.execute(
+        "update meta set val=? where key like 'clock:%'",
+        (
+            (
+                datetime.datetime.now(datetime.timezone.utc)
+                - datetime.timedelta(minutes=3)
+            ).isoformat(),
+        ),
+    )
+start()
+assert len(finished()) == 1 and js("status")["skipped_schedules"]

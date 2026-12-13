@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+cli("run", "--", "wireway", "on", review, "--", "printenv", "WIREWAY_THREAD")
+emit(review)
+a, b = finished(2)
+assert a["thread"] == b["thread"] == output(b).strip()

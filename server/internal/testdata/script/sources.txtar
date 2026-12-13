@@ -1,0 +1,38 @@
+exec python3 $HARNESS sources.py
+-- sources.py --
+add("webhook.deploy", cmd="echo {body.stage}")
+add("linear.issue.labeled", cmd="echo {label}", name="linear")
+start()
+url = cli("hook", "create", "deploy")
+assert url.startswith(server + "/hooks/")
+for i in range(2):
+    req = urllib.request.Request(
+        url, b'{"stage":"testing"}', {"Idempotency-Key": "deploy-1"}
+    )
+    assert urllib.request.urlopen(req).status == 202
+assert output(finished()[0]) == "testing\n"
+payload = dict(
+    type="Issue",
+    action="update",
+    data=dict(
+        identifier="T-1",
+        labels=[
+            dict(id="1", name="existing"),
+            dict(id="2", name="a"),
+            dict(id="3", name="b"),
+        ],
+    ),
+    updatedFrom=dict(labelIds=["1"]),
+)
+delivery = str(uuid.uuid4())
+for i in range(2):
+    send_linear(payload, delivery)
+done = finished(3)
+assert len(done) == 3 and sorted(output(j).strip() for j in done[1:]) == ["a", "b"]
+for endpoint in [url + "x", server + "/webhooks/linear"]:
+    try:
+        urllib.request.urlopen(endpoint, data=json.dumps(payload).encode())
+    except urllib.error.HTTPError as err:
+        assert err.code == 401
+    else:
+        raise AssertionError("missing authentication")

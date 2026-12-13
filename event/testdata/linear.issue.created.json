@@ -1,0 +1,21 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV510",
+  "type": "linear.issue.created",
+  "source": "linear",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "alex",
+    "self": false
+  },
+  "subject": "linear:LIN-45",
+  "data": {
+    "identifier": "LIN-45",
+    "title": "Handle retries",
+    "description": "Retry failed requests",
+    "team": "WEB",
+    "labels": [
+      "agent"
+    ],
+    "assignee": "alex@example.org"
+  }
+}

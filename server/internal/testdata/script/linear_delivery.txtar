@@ -1,0 +1,19 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+first, second = str(uuid.uuid4()), str(uuid.uuid4())
+
+
+def issue_payload(number):
+    return dict(
+        type="Issue",
+        action="create",
+        data={"identifier": f"T-{number}", "title": f"Task {number}"},
+    )
+
+
+send_linear(issue_payload(1), first)
+send_linear(issue_payload(2), second)
+send_linear(issue_payload(2), second)
+assert [e["data"]["identifier"] for e in received("linear")] == ["T-1", "T-2"]
+send_linear(issue_payload(3), expected=400)

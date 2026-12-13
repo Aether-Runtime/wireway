@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+detach("touch ready; while ! test -f go; do sleep .05; done")
+wait(lambda: Path("ready").exists())
+assert cli("run", "--", "wireway", "runs", "--dir", root, "--active", "--count") == "1"
+Path("go").touch()
+finished(2)

@@ -1,0 +1,10 @@
+exec python3 $HARNESS case.py
+-- case.py --
+configure(1)
+start()
+assert (
+    cli("run", "--", "sh", "-c", 'wireway run --thread "$WIREWAY_THREAD" -- echo child')
+    == "child"
+)
+a, b = finished(2)
+assert a["thread"] == b["thread"]

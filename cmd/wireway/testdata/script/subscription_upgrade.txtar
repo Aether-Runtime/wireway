@@ -1,0 +1,41 @@
+exec python3 $HARNESS case.py
+-- case.py --
+import hashlib
+
+
+def previous_key(sub):
+    fields = [sub["thread"], sub["type"], sub["match"], 0, "", "", sub["command"]]
+    wire = json.dumps(fields, separators=(",", ":")).encode()
+    return hashlib.sha256(wire).hexdigest()
+
+
+start()
+active = on(review, "--until", closed)
+on(merge, "--once")
+records = subs()
+emit(review)
+emit(merge)
+finished(2)
+stop()
+with sqlite3.connect(state / "wireway.db") as db:
+    for sub in records:
+        old = previous_key(sub)
+        db.execute(
+            "UPDATE delivered SET identity=? WHERE identity=?", (old, sub["identity"])
+        )
+        sub["identity"] = old
+        db.execute(
+            "UPDATE subs SET identity=?,record=? WHERE id=?",
+            (old, json.dumps(sub).encode(), sub["id"]),
+        )
+
+start()
+assert on(review, "--until", closed) == active
+cli("subs", "rm", active)
+since = ["--since", "2020-01-01T00:00:00Z"]
+on(review, "--until", closed, *since)
+on(merge, "--once", *since)
+assert [sub["type"] for sub in subs()] == [review]
+assert len(jobs()) == 2
+emit(review)
+assert len(finished(3)) == 3

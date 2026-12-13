@@ -1,0 +1,5 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+v = cli("run", "--", "echo", "{thread}")
+assert uuid.UUID(v).version == 4 and v == jobs()[0]["thread"]

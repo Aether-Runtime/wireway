@@ -1,0 +1,10 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+detach("touch started; sleep 120", "--thread", "A")
+wait(lambda: Path("started").exists())
+detach("echo second", "--thread", "A")
+stop(True)
+start()
+a, b = finished(2)
+assert (a["status"], a["exit_code"]) == ("lost", 75) and output(b) == "second\n"

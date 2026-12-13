@@ -1,0 +1,4 @@
+send pull_request one opened
+send pull_request one opened
+count 1
+stream 0 1:github.pull_request.opened

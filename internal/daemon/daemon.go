@@ -1,0 +1,193 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"wireway/internal/check"
+	"wireway/internal/run"
+	"wireway/internal/store"
+	"wireway/internal/trigger"
+)
+
+type Daemon struct {
+	ctx   context.Context
+	tasks sync.WaitGroup
+	mu    sync.Mutex
+	db    *store.Store
+
+	cfg         check.Config
+	secrets     map[string]string
+	triggers    []trigger.Trigger
+	red         map[string]string
+	configError string
+	configHash  string
+	signedIn    bool
+	invalid     map[string]bool
+
+	stream     string
+	streamKey  string
+	stopStream context.CancelFunc
+
+	active             map[string]*activeRun
+	checkedForDispatch map[string]bool
+	waitingFor         waitGraph
+	stdin              map[string]*os.File
+	directories        run.Directories
+}
+
+func Serve(parent context.Context) error {
+	state := check.State()
+	lock, err := lockState(state)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	db, err := store.Open(filepath.Join(state, "wireway.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	listener, err := listen(check.Socket())
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	daemon := &Daemon{
+		db: db, ctx: ctx,
+		active:             make(map[string]*activeRun),
+		checkedForDispatch: make(map[string]bool),
+		waitingFor:         make(waitGraph),
+		stdin:              make(map[string]*os.File),
+	}
+	daemon.restore()
+	daemon.tasks.Go(daemon.maintain)
+	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	defer stop()
+	err = daemon.accept(listener)
+	cancel()
+	daemon.tasks.Wait()
+	return err
+}
+
+func lockState(state string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Join(state, "runs"), 0700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(state, "lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("daemon already running: %w", err)
+	}
+	return lock, nil
+}
+
+func listen(path string) (net.Listener, error) {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		listener.Close()
+		return nil, err
+	}
+	return listener, nil
+}
+
+func (d *Daemon) accept(listener net.Listener) error {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if d.ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		d.tasks.Go(func() {
+			defer conn.Close()
+			d.handle(conn)
+		})
+	}
+}
+
+func (d *Daemon) restore() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.db.Atomic(d.upgradeSubscriptions)
+	d.reload(false)
+	d.db.Atomic(func() {
+		for _, job := range d.db.Interrupted() {
+			if job.PID > 0 && ownsProcess(job) {
+				syscall.Kill(-job.PID, syscall.SIGKILL)
+			}
+			d.finish(&job, run.Result{Status: "lost", Code: 75, Reason: "lost"})
+		}
+		d.expire()
+		d.schedules(time.Now())
+	})
+	d.dispatch()
+}
+
+func (d *Daemon) maintain() {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	nextExpiry := time.Now().Add(time.Hour)
+	for {
+		select {
+		case <-d.ctx.Done():
+			return
+		case now := <-ticker.C:
+			d.mu.Lock()
+			d.reload(false)
+			d.db.Atomic(func() {
+				d.schedules(now)
+				if now.After(nextExpiry) {
+					d.expire()
+					nextExpiry = now.Add(time.Hour)
+				}
+			})
+			d.dispatch()
+			d.mu.Unlock()
+		}
+	}
+}
+
+func (d *Daemon) expire() {
+	for _, id := range d.db.Expire() {
+		if strings.HasPrefix(id, "run_") && !strings.Contains(id, "/") {
+			os.RemoveAll(filepath.Dir(output(id, "stdout")))
+		}
+	}
+}
+
+func ownsProcess(j run.Job) bool {
+	env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", j.PID))
+	if err != nil {
+		return false
+	}
+	for _, v := range bytes.Split(env, []byte{0}) {
+		if string(v) == "WIREWAY_RUN="+j.ID {
+			return true
+		}
+	}
+	return false
+}

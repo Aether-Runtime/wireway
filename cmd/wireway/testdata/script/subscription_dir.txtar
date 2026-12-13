@@ -1,0 +1,13 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+other = root / "other"
+other.mkdir()
+alias = root / "alias"
+alias.symlink_to(other)
+first = on(directory=root, cmd="pwd")
+second = on(directory=other, cmd="pwd")
+assert first != second
+assert on(directory=alias, cmd="pwd") == second
+emit(review)
+assert {output(j).strip() for j in finished(2)} == {str(root), str(other)}

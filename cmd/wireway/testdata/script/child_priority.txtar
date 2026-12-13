@@ -1,0 +1,17 @@
+exec python3 $HARNESS case.py
+-- case.py --
+configure(1)
+start()
+detach(
+    "touch ready; while ! test -f go; do sleep .02; done; wireway run --thread C -- touch child-finished",
+    "--thread",
+    "A",
+)
+wait(lambda: Path("ready").exists())
+detach("test -f child-finished", "--thread", "B")
+assert jobs()[1]["status"] == "queued"
+Path("go").touch()
+parent, unrelated, child = finished(3)
+assert child["status"] == "done"
+assert unrelated["status"] == "done", "unrelated job took the child's slot"
+assert unrelated["started"] >= parent["ended"]

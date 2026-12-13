@@ -1,0 +1,158 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"wireway/internal/check"
+	"wireway/internal/daemon"
+	"wireway/internal/trigger"
+)
+
+func (o options) add(args []string) int {
+	if len(args) != 1 {
+		return o.fail(64, usage)
+	}
+	path := args[0]
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return o.fail(1, err)
+	}
+	if _, problems := trigger.Parse(path, data); len(problems) > 0 {
+		return o.fail(1, problems[0])
+	}
+	dest := filepath.Join(check.ConfigDir(), "triggers", filepath.Base(path))
+	if err := check.Write(dest, data); err != nil {
+		return o.fail(1, err)
+	}
+	if _, err := checkDaemon(true); err != nil && !offline(err) {
+		return o.fail(75, fmt.Errorf("saved %s but daemon reload failed: %w", dest, err))
+	}
+	return o.show(dest)
+}
+
+func offline(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+func checkDaemon(reload bool) ([]trigger.Problem, error) {
+	conn, err := net.DialTimeout("unix", check.Socket(), 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if !reload {
+		return nil, nil
+	}
+	conn.SetDeadline(time.Now().Add(30 * time.Second))
+	if err := json.NewEncoder(conn).Encode(daemon.Request{Op: "reload"}); err != nil {
+		return nil, err
+	}
+	var ack daemon.Frame
+	if err := json.NewDecoder(conn).Decode(&ack); err != nil {
+		return nil, err
+	}
+	if ack.Message != "" {
+		return nil, errors.New(ack.Message)
+	}
+	if !ack.Done || ack.Code != 0 {
+		return nil, errors.New("missing reload acknowledgement")
+	}
+	var issues []trigger.Problem
+	if ack.Value != nil {
+		err = json.Unmarshal(ack.Value, &issues)
+	}
+	return issues, err
+}
+
+func triggerFiles(paths []string) []string {
+	if len(paths) == 0 {
+		files, _ := filepath.Glob(check.ConfigDir() + "/triggers/*.toml")
+		return files
+	}
+	var files []string
+	for _, path := range paths {
+		if !check.Exists(path) {
+			files = append(files, path)
+			continue
+		}
+		matches, _ := filepath.Glob(filepath.Join(path, "*.toml"))
+		files = append(files, matches...)
+	}
+	return files
+}
+
+func hostCheck() (check.Config, map[string]string, []trigger.Problem) {
+	var problems []trigger.Problem
+	report := func(path, level, message string) {
+		problems = append(problems, trigger.Problem{File: path, Line: 1, Level: level, Message: message})
+	}
+	path := check.ConfigDir() + "/config.toml"
+	cfg, err := check.Read()
+	if err != nil {
+		report(path, "error", err.Error())
+	}
+	for _, message := range cfg.Host() {
+		report(path, "error", message)
+	}
+	if cfg.Path != os.Getenv("PATH") {
+		report(path, "warning", "path differs from terminal PATH")
+	}
+	secrets, err := check.Secrets()
+	if err != nil {
+		report(check.ConfigDir()+"/secrets.toml", "error", err.Error())
+	}
+	return cfg, secrets, problems
+}
+
+func checkFiles(paths []string, static bool) []trigger.Problem {
+	var cfg check.Config
+	var secrets map[string]string
+	var problems []trigger.Problem
+	signedIn := false
+	if !static {
+		cfg, secrets, problems = hostCheck()
+		installed, err := checkDaemon(len(paths) == 0)
+		switch {
+		case offline(err):
+			problems = append(problems, trigger.Problem{File: check.ConfigDir() + "/config.toml", Line: 1, Level: "warning", Message: "daemon is not running"})
+		case err != nil:
+			return append(problems, trigger.Problem{File: check.Socket(), Line: 1, Level: "error", Message: err.Error()})
+		case installed != nil:
+			return append(problems, installed...)
+		}
+		signedIn = check.Token() != ""
+	}
+	for _, path := range triggerFiles(paths) {
+		spec, issues := trigger.Read(path)
+		problems = append(problems, issues...)
+		if static {
+			continue
+		}
+		for _, msg := range cfg.Check(spec, secrets, signedIn) {
+			problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
+		}
+	}
+	return problems
+}
+
+func (o options) check(paths []string, static bool) int {
+	code := 0
+	for _, problem := range checkFiles(paths, static) {
+		if o.json {
+			o.show(problem)
+		} else {
+			fmt.Println(problem.String())
+		}
+		if problem.Level == "error" {
+			code = 1
+		}
+	}
+	return code
+}

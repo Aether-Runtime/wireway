@@ -1,0 +1,19 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV515",
+  "type": "webhook.deploy",
+  "source": "webhook",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "alex",
+    "self": false
+  },
+  "subject": "webhook:deploy",
+  "data": {
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "stage": "prod"
+    }
+  }
+}

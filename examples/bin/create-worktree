@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+checkout=$1
+branch=$2
+directory=$3
+
+if git -C "$checkout" show-ref --verify --quiet "refs/heads/$branch"; then
+  branch="$branch-$WIREWAY_RUN"
+fi
+
+exec git -C "$checkout" worktree add -b "$branch" "$directory" origin/main

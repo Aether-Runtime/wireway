@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+thread=$1
+shift
+
+for conversation in "$HOME"/.claude/projects/*/"$thread".jsonl; do
+  if [ -f "$conversation" ]; then
+    exec claude -p --resume "$thread" "$@"
+  fi
+done
+
+exec claude -p --session-id "$thread" "$@"

@@ -1,0 +1,27 @@
+exec python3 $HARNESS case.py
+-- case.py --
+p = add(cmd='echo "{title}"; cat', extra='requires=[{secret="API_KEY"}]')
+start()
+e = emit()
+assert len(js("status")["skipped_events"]) == 1
+secret()
+assert not js("status")["red"]
+preview = js("triggers", "test", "test", "--event", e["id"])
+assert (
+    preview["matches"]
+    and preview["env"] == ["WIREWAY_P_1=" + e["data"]["title"]]
+    and not jobs()
+)
+cli("events", "replay", e["id"])
+assert output(finished()[0]).startswith(e["data"]["title"] + "\n")
+secrets = config / "secrets.toml"
+original = secrets.rename(config / "original.toml")
+secrets.symlink_to(original)
+assert js("status")["red"]
+secrets.unlink()
+original.rename(secrets)
+assert not js("status")["red"]
+secrets.chmod(0o644)
+assert js("status")["red"]
+assert "0600" in cli("check", rc=1)
+assert "required" not in cli("status")

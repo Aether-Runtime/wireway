@@ -1,0 +1,30 @@
+exec python3 $HARNESS case.py
+-- case.py --
+configure(2)
+start()
+b = detach(
+    """
+echo ready
+while ! test -f start-b; do sleep .02; done
+wireway runs wait "$(cat a-id)" >/dev/null
+echo "status=$?"
+""",
+    "--thread",
+    "B",
+)
+a = detach(
+    f"""
+wireway runs wait {b} > wait-log &
+waiter=$!
+while ! grep -q ready wait-log; do sleep .02; done
+wireway run --thread C -- true
+touch start-b
+wait "$waiter"
+""",
+    "--thread",
+    "A",
+)
+Path("a-id").write_text(a)
+first, second, child = finished(3)
+assert "status=78" in output(first) and "wait_cycle" in output(first, "stderr")
+assert second["status"] == child["status"] == "done"

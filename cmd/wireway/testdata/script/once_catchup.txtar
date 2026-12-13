@@ -1,0 +1,23 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+emit(merge)
+args = [
+    merge,
+    "--pr",
+    "130",
+    "--since",
+    "2020-01-01T00:00:00Z",
+    "--once",
+    "--until",
+    closed,
+]
+on(*args)
+finished()
+assert not subs()
+stop()
+start()
+on(*args)
+assert not subs()
+emit(merge)
+assert len(jobs()) == 1

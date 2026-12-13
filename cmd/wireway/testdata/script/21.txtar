@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(cmd="pwd", extra='dir = "~/wireway/new"\nensure = "pwd >> created && mkdir {dir}"')
+start()
+emit()
+emit()
+assert [output(j).strip() for j in finished(2)] == [str(root / "new")] * 2
+assert Path("created").read_text() == str(root) + "\n"

@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+assert on() == on()
+emit(review)
+assert len(finished()) == 1 and len(subs()) == 1

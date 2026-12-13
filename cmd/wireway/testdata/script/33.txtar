@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+secret()
+add(cmd="env", extra='requires=[{secret="API_KEY"}]')
+start()
+emit()
+env = output(finished()[0])
+assert "API_KEY=required" in env and "PRIVATE=" not in env

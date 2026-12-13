@@ -1,0 +1,53 @@
+exec python3 $HARNESS case.py
+-- case.py --
+checkout = root / "checkout"
+directory = root / "feature"
+script_path = repo / "examples/bin/remove-worktree-if-safe"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
+
+
+def cleanup(*args):
+    return cli("run", "--dir", directory, "--", script_path, directory, *args)
+
+
+checkout.mkdir()
+git("init", "-b", "main")
+git("config", "user.name", "Test")
+git("config", "user.email", "local@example.org")
+git("commit", "--allow-empty", "-m", "Base")
+git("worktree", "add", "-b", "feature", directory)
+git("branch", "--set-upstream-to=main", "feature")
+pr_head = git("rev-parse", "feature")
+start()
+
+assert cleanup("").startswith("missing PR head")
+assert cleanup(pr_head[:8]).startswith("HEAD differs")
+
+untracked = directory / "notes"
+untracked.write_text("keep")
+assert cleanup(pr_head).startswith("dirty")
+assert untracked.read_text() == "keep"
+untracked.unlink()
+
+blocker = detach(
+    'while ! test -f "$HOME/release"; do sleep .05; done', "--dir", directory
+)
+try:
+    assert cleanup(pr_head).startswith("busy")
+finally:
+    (home / "release").touch()
+    cli("runs", "wait", blocker)
+
+git("-C", directory, "commit", "--allow-empty", "-m", "New local work")
+assert cleanup(pr_head).startswith("HEAD differs")
+assert cleanup().startswith("unpushed or unverifiable")
+assert directory.exists()
+
+git("merge", "--ff-only", "feature")
+assert cleanup(pr_head).startswith("HEAD differs")
+assert cleanup() == ""
+assert not directory.exists()
+assert list((home / ".local/share/wireway/trash").glob("feature-*/.git"))

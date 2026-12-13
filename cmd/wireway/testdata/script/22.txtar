@@ -1,0 +1,5 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+cli("run", "--dir", "sub", "--ensure", "true", "--", "true", rc=78)
+refuse("ensure_failed")

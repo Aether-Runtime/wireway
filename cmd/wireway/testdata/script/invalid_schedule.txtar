@@ -1,0 +1,20 @@
+exec python3 $HARNESS case.py
+-- case.py --
+bad = add("schedule", extra='schedule={at=2025-01-01T00:00:00Z,cron="* * * * *"}')
+cli("check", "--static", bad, rc=1)
+add("schedule.fired", cmd="echo {trigger}", name="observer")
+start()
+assert js("status")["red"]
+assert not [e for e in events() if e["type"] == "schedule.fired"]
+assert not jobs()
+
+add(
+    "schedule",
+    extra='schedule={at=2025-01-01T00:00:00Z}\nrequires=[{cli="missingtool"}]',
+)
+assert "missingtool" in js("status")["red"]["test"]
+wait(lambda: any(e["type"] == "schedule.fired" for e in events()))
+(observer,) = finished()
+assert observer["trigger"] == "observer"
+assert output(observer) == "test\n"
+assert js("status")["skipped_events"]

@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+
+pr_for_current_commit() {
+  head=$(git rev-parse HEAD)
+  gh pr list --head "$branch" --state all --json number,headRefOid \
+    -q "[.[] | select(.headRefOid == \"$head\")][0].number // empty"
+}
+
+subscribe() {
+  event=$1
+  shift
+  wireway on "$event" --pr "$pr" --match repo="$repo" --since "$created_at" "$@"
+}
+
+branch=$(git branch --show-current)
+[ -n "$branch" ] || exit 0
+
+open_pr=$(gh pr list --head "$branch" --state open --json number -q '.[].number')
+pr=$open_pr
+if [ -z "$pr" ]; then
+  pr=$(pr_for_current_commit)
+fi
+[ -n "$pr" ] || exit 0
+
+repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+created_at=$(gh pr view "$pr" --json createdAt -q .createdAt)
+bin="$HOME/.config/wireway/bin"
+merged=github.pull_request.merged
+closed=github.pull_request.closed
+
+if [ -n "$open_pr" ]; then
+  for event in github.pull_request.review github.check.failed; do
+    subscribe "$event" --until "$merged" --until "$closed" -- "$bin/agent-turn" '{thread}'
+  done
+fi
+
+cleanup="$bin/remove-worktree-if-safe"
+subscribe "$merged" --once --until "$closed" -- "$cleanup" '{dir}' '{head.sha}'
+subscribe "$closed" --once --until "$merged" -- "$cleanup" '{dir}'

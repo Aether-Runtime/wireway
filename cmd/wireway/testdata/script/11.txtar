@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add()
+start()
+e = emit()
+finished()
+cli("events", "replay", e["id"])
+assert len(finished(2)) == 2

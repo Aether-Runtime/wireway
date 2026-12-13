@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(extra='dir = "~/wireway/missing"')
+start()
+e = emit()
+refuse("dir_missing")
+assert e in events()

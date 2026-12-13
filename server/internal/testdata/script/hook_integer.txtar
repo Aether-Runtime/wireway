@@ -1,0 +1,31 @@
+exec python3 $HARNESS case.py
+-- case.py --
+ids = [9007199254740992, 9007199254740993]
+add("webhook.deploy", cmd="echo {body.ticket}", extra='thread = "{body.ticket}"')
+add(
+    "webhook.deploy",
+    cmd="echo matched",
+    extra='match = {"body.ticket" = 9007199254740993}',
+    name="filtered",
+)
+start()
+on("webhook.deploy", "--match", f"body.ticket={ids[1]}", cmd="echo {body.ticket}")
+stop()
+start()
+url = cli("hook", "create", "deploy")
+for number in ids:
+    with urllib.request.urlopen(
+        url, data=json.dumps({"ticket": number}).encode()
+    ) as response:
+        assert response.status == 202
+wait(lambda: len([e for e in events() if e["type"] == "webhook.deploy"]) == 2)
+incoming = [e for e in events() if e["type"] == "webhook.deploy"]
+assert [e["data"]["body"]["ticket"] for e in incoming] == ids
+assert subs()[0]["match"]["body.ticket"] == ids[1]
+runs = finished(4)
+plain = [j for j in runs if j.get("trigger") == "test"]
+assert [output(j).strip() for j in plain] == list(map(str, ids))
+assert len({j["thread"] for j in plain}) == 2
+filtered = [j for j in runs if j not in plain]
+assert [j["cause"] for j in filtered] == [incoming[1]["id"]] * 2
+assert sorted(output(j).strip() for j in filtered) == [str(ids[1]), "matched"]

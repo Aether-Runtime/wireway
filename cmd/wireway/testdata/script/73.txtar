@@ -1,0 +1,16 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+detach(
+    "touch ready; while ! test -e go; do sleep .04; done; wireway on "
+    + review
+    + " -- echo first; wireway on "
+    + ci
+    + " -- echo second"
+)
+wait(lambda: Path("ready").exists())
+emit(ci)
+emit(review)
+Path("go").touch()
+done = sorted(finished(3), key=lambda j: j["turn"])
+assert [output(j).strip() for j in done[1:]] == ["second", "first"]

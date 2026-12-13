@@ -1,0 +1,4 @@
+# examples/triggers/triage.toml
+on = "schedule"
+schedule = { cron = "0 9 * * 1-5", tz = "America/Los_Angeles" }
+run = "claude -p \"$(cat ~/.config/wireway/prompts/triage.md)\""

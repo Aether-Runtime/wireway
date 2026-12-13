@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+on(thread="LIN-45")
+cli("on", review, "--dir", root, "--", "echo")
+a, b = subs()
+assert uuid.UUID(a["thread"]).version == 5 and uuid.UUID(b["thread"]).version == 4

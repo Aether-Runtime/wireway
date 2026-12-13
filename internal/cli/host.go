@@ -1,0 +1,117 @@
+package cli
+
+import (
+	"fmt"
+	"html"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+
+	"wireway/internal/check"
+)
+
+const systemdUnit = `[Unit]
+Description=Wireway daemon
+
+[Service]
+ExecStart=%q daemon
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+`
+
+const launchdPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>org.wireway.daemon</string>
+    <key>ProgramArguments</key>
+    <array><string>%s</string><string>daemon</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+</dict>
+</plist>`
+
+func servicePath() string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(os.Getenv("HOME"), "Library/LaunchAgents/org.wireway.daemon.plist")
+	}
+	return filepath.Join(filepath.Dir(check.ConfigDir()), "systemd/user/wireway.service")
+}
+
+func (o options) service(action string) int {
+	path := servicePath()
+	var err error
+	if action == "install" {
+		err = install(path)
+	} else {
+		err = uninstall(path)
+	}
+	if err != nil {
+		return o.fail(1, err)
+	}
+	return o.show(path)
+}
+
+func prepareHost() error {
+	cfg, err := check.Read()
+	if err != nil {
+		return err
+	}
+	cfg.Path = os.Getenv("PATH")
+	if err := cfg.Save(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(check.ConfigDir()+"/triggers", 0700); err != nil {
+		return err
+	}
+	return os.MkdirAll(filepath.Join(os.Getenv("HOME"), "wireway"), 0700)
+}
+
+func runServiceCommand(name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+func launchDomain() string { return fmt.Sprintf("gui/%d", os.Getuid()) }
+
+func install(path string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := prepareHost(); err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		plist := fmt.Sprintf(launchdPlist, html.EscapeString(exe))
+		if err := check.Write(path, []byte(plist)); err != nil {
+			return err
+		}
+		runServiceCommand("launchctl", "bootout", launchDomain()+"/org.wireway.daemon")
+		return runServiceCommand("launchctl", "bootstrap", launchDomain(), path)
+	}
+	if err := check.Write(path, []byte(fmt.Sprintf(systemdUnit, exe))); err != nil {
+		return err
+	}
+	if err := runServiceCommand("systemctl", "--user", "daemon-reload"); err != nil {
+		return err
+	}
+	return runServiceCommand("systemctl", "--user", "enable", "--now", "wireway.service")
+}
+
+func uninstall(path string) error {
+	var err error
+	if runtime.GOOS == "darwin" {
+		err = runServiceCommand("launchctl", "bootout", launchDomain()+"/org.wireway.daemon")
+	} else {
+		err = runServiceCommand("systemctl", "--user", "disable", "--now", "wireway.service")
+	}
+	if err != nil {
+		return err
+	}
+	return os.Remove(path)
+}

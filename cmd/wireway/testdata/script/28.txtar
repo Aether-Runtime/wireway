@@ -1,0 +1,5 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+cli("run", "--", "sh", "-c", "exit 3", rc=1)
+assert js("runs", "log", jobs()[0]["id"])["exit_code"] == 3

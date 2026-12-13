@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+p = add(extra='dir="{dir}"')
+cli("check", "--static", p, rc=1)
+add("wireway.run.finished", cmd="echo {data.dir}", extra="match={depth=0}")
+start()
+cli("run", "--", "true")
+assert output(finished(2)[1]).strip() == str(root)

@@ -1,0 +1,2004 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.pull_request.opened"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "base": {
+              "type": "string"
+            },
+            "head": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "sha": {
+                  "type": "string"
+                },
+                "fork": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ref",
+                "sha",
+                "fork"
+              ],
+              "additionalProperties": false
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "draft",
+            "base",
+            "head",
+            "author",
+            "labels"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.pull_request.ready"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "base": {
+              "type": "string"
+            },
+            "head": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "sha": {
+                  "type": "string"
+                },
+                "fork": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ref",
+                "sha",
+                "fork"
+              ],
+              "additionalProperties": false
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "draft",
+            "base",
+            "head",
+            "author",
+            "labels"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.pull_request.updated"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "base": {
+              "type": "string"
+            },
+            "head": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "sha": {
+                  "type": "string"
+                },
+                "fork": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ref",
+                "sha",
+                "fork"
+              ],
+              "additionalProperties": false
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "draft",
+            "base",
+            "head",
+            "author",
+            "labels"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.pull_request.merged"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "base": {
+              "type": "string"
+            },
+            "head": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "sha": {
+                  "type": "string"
+                },
+                "fork": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ref",
+                "sha",
+                "fork"
+              ],
+              "additionalProperties": false
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "draft",
+            "base",
+            "head",
+            "author",
+            "labels"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.pull_request.closed"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "base": {
+              "type": "string"
+            },
+            "head": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "sha": {
+                  "type": "string"
+                },
+                "fork": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ref",
+                "sha",
+                "fork"
+              ],
+              "additionalProperties": false
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "draft",
+            "base",
+            "head",
+            "author",
+            "labels"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.pull_request.review"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "base": {
+              "type": "string"
+            },
+            "head": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "sha": {
+                  "type": "string"
+                },
+                "fork": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ref",
+                "sha",
+                "fork"
+              ],
+              "additionalProperties": false
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "review": {
+              "type": "object",
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "comments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "body": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "line",
+                      "body"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "body",
+                "author",
+                "state",
+                "comments"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "draft",
+            "base",
+            "head",
+            "author",
+            "labels",
+            "review"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.pull_request.comment"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "base": {
+              "type": "string"
+            },
+            "head": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "sha": {
+                  "type": "string"
+                },
+                "fork": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ref",
+                "sha",
+                "fork"
+              ],
+              "additionalProperties": false
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "comment": {
+              "type": "object",
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "body",
+                "author"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "draft",
+            "base",
+            "head",
+            "author",
+            "labels",
+            "comment"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.check.failed"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "pr": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "branch",
+            "sha"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.issue.opened"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "author",
+            "labels"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "github.issue.labeled"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "author",
+            "labels",
+            "label"
+          ],
+          "additionalProperties": false
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data",
+        "repo"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "linear.issue.created"
+        },
+        "source": {
+          "const": "linear"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "identifier": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "team": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "assignee": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identifier",
+            "title",
+            "description",
+            "team",
+            "labels",
+            "assignee"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "linear.issue.assigned"
+        },
+        "source": {
+          "const": "linear"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "identifier": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "team": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "assignee": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identifier",
+            "title",
+            "description",
+            "team",
+            "labels",
+            "assignee"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "linear.issue.closed"
+        },
+        "source": {
+          "const": "linear"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "identifier": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "team": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "assignee": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identifier",
+            "title",
+            "description",
+            "team",
+            "labels",
+            "assignee"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "linear.issue.labeled"
+        },
+        "source": {
+          "const": "linear"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "identifier": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "team": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "assignee": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identifier",
+            "title",
+            "description",
+            "team",
+            "labels",
+            "assignee",
+            "label"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "linear.comment.created"
+        },
+        "source": {
+          "const": "linear"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "issue": {
+              "type": "object",
+              "properties": {
+                "identifier": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "identifier",
+                "title"
+              ],
+              "additionalProperties": false
+            },
+            "comment": {
+              "type": "object",
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "body",
+                "author"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "issue",
+            "comment"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "pattern": "^webhook\\.[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "source": {
+          "const": "webhook"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "body": {
+              "type": [
+                "array",
+                "object",
+                "number",
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "required": [
+            "headers",
+            "body"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "schedule.fired"
+        },
+        "source": {
+          "const": "schedule"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "const": false
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "trigger": {
+              "type": "string"
+            },
+            "cron": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "trigger"
+          ],
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "cron"
+              ]
+            },
+            {
+              "required": [
+                "at"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "wireway.run.finished"
+        },
+        "source": {
+          "const": "wireway"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "const": false
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "trigger": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "exit_code": {
+              "type": "integer"
+            },
+            "cause": {
+              "type": "string"
+            },
+            "depth": {
+              "type": "integer"
+            },
+            "thread": {
+              "type": "string"
+            },
+            "output_tail": {
+              "type": "string"
+            },
+            "subscription": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "dir",
+            "status",
+            "exit_code",
+            "cause",
+            "depth",
+            "thread",
+            "output_tail"
+          ],
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "subscription",
+              "trigger"
+            ]
+          }
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "wireway.run.failed"
+        },
+        "source": {
+          "const": "wireway"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "const": false
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "trigger": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "exit_code": {
+              "type": "integer"
+            },
+            "cause": {
+              "type": "string"
+            },
+            "depth": {
+              "type": "integer"
+            },
+            "thread": {
+              "type": "string"
+            },
+            "output_tail": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "subscription": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "dir",
+            "status",
+            "exit_code",
+            "cause",
+            "depth",
+            "thread",
+            "output_tail",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "subscription",
+              "trigger"
+            ]
+          }
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
+          "const": "wireway.trigger.red"
+        },
+        "source": {
+          "const": "wireway"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "const": false
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "trigger": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "trigger",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

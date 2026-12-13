@@ -1,0 +1,1 @@
+exec python3 $HARNESS $ROOT/examples/lifecycle.py

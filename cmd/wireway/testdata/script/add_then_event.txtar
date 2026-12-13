@@ -1,0 +1,15 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+wait(lambda: js("status")["stream"] == "connected")
+candidate = root / "added.toml"
+candidate.write_text('on = "github.pull_request.opened"\nrun = "echo first"\n')
+cli("add", candidate)
+first = emit()
+candidate.write_text('on = "github.pull_request.opened"\nrun = "echo changed"\n')
+cli("add", candidate)
+second = emit()
+assert [j["cause"] for j in jobs()] == [first["id"], second["id"]]
+assert [output(j).strip() for j in finished(2)] == ["first", "changed"]
+stop()
+cli("add", candidate)

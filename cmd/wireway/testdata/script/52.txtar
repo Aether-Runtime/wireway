@@ -1,0 +1,17 @@
+exec python3 $HARNESS case.py
+-- case.py --
+Path("alias").symlink_to(root)
+for n, path in [("a", "~/wireway/shared"), ("b", "~/wireway/alias/shared")]:
+    add(
+        cmd='echo "$WIREWAY_DIR"',
+        name=n,
+        extra='dir="' + path + '"\nensure="echo yes >> calls; sleep .1; mkdir {dir}"',
+    )
+start()
+emit()
+a, b = finished(2)
+assert (
+    output(a) == output(b) == str(root / "shared") + "\n"
+    and Path("calls").read_text() == "yes\n"
+)
+cli("run", "--dir", home, "--", "true", rc=78)

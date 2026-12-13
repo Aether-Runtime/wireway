@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+Path("link").symlink_to(home)
+start()
+cli("run", "--dir", "link/elsewhere", "--", "true", rc=78)
+refuse("bad_dir")

@@ -1,0 +1,4 @@
+# examples/triggers/notify-failures.toml
+on = "wireway.run.failed"
+requires = [{ secret = "SLACK_WEBHOOK_URL" }]
+run = "~/.config/wireway/bin/notify-slack {run} {reason}"

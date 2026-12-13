@@ -1,0 +1,9 @@
+# examples/triggers/implement.toml
+on = "linear.issue.labeled"
+match = { label = "agent", assignee = { is = "me" } }
+dir = "~/wt/web/{identifier}"
+ensure = "~/.config/wireway/bin/create-worktree ~/code/web {identifier} {dir}"
+thread = "{identifier}"
+run = "pnpm install && ~/.config/wireway/bin/agent-turn {thread} \"$(cat ~/.config/wireway/prompts/implement.md)\""
+requires = [{ cli = "claude" }, { cli = "gh" }]
+limits = { time = "3h" }

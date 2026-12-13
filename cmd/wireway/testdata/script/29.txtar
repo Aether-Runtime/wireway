@@ -1,0 +1,14 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(
+    cmd="trap 'echo term' TERM; while :; do sleep 120; done", extra='limits={time="1m"}'
+)
+start()
+before = time.monotonic()
+emit()
+wait(lambda: jobs()[0]["status"] == "limited", seconds=87)
+assert (
+    time.monotonic() - before >= 69
+    and jobs()[0]["exit_code"] == 124
+    and "term" in output(jobs()[0])
+)

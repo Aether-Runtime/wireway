@@ -1,0 +1,13 @@
+# examples/triggers/review-prs.toml
+on = ["github.pull_request.opened", "github.pull_request.ready"]
+match = { repo = "acme/web", draft = false, "head.fork" = false }
+dir = "~/wt/web/review-{number}-{head.sha}"
+ensure = "git -C ~/code/web fetch origin && git -C ~/code/web worktree add --detach {dir} {head.sha}"
+run = "claude -p \"Review the PR described on stdin. Run the tests. Post findings with gh.\""
+requires = [
+  { cli = "claude" },
+  { cli = "gh" },
+  { check = 'test "$(git rev-parse --verify HEAD)" = {head.sha}' },
+  { check = 'status=$(git status --porcelain) && test -z "$status"' },
+]
+limits = { time = "45m" }

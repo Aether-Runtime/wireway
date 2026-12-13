@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+script("deeper", "wireway run -- deeper")
+start()
+cli("run", "--", "deeper", rc=1)
+assert jobs()[-1]["depth"] == 9 and jobs()[-1]["reason"] == "chain_too_deep"

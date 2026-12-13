@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+assert cli("run", "--thread", "LIN-45", "--", "echo", "{thread}") == str(
+    uuid.uuid5(uuid.UUID("0d8a6c5e-7b1f-4c3a-9e2d-5f4b3a2c1d0e"), "LIN-45")
+)

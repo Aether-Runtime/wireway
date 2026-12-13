@@ -1,0 +1,15 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV516",
+  "type": "schedule.fired",
+  "source": "schedule",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "wireway",
+    "self": false
+  },
+  "subject": "schedule:example",
+  "data": {
+    "trigger": "example",
+    "cron": "0 9 * * *"
+  }
+}

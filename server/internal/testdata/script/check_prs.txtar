@@ -1,0 +1,39 @@
+exec python3 $HARNESS case.py
+-- case.py --
+import hashlib, hmac
+
+start()
+for n in [130, 131]:
+    on(ci, "--pr", str(n), cmd=f"echo {n}")
+body = json.dumps(
+    dict(
+        action="completed",
+        installation={"id": 42},
+        repository={"id": 1, "full_name": "acme/web"},
+        sender={"login": "alex"},
+        check_suite={
+            "conclusion": "failure",
+            "head_branch": "feature",
+            "head_sha": "abcd",
+            "pull_requests": [{"number": 130}, {"number": 131}, {"number": 130}],
+        },
+    )
+).encode()
+sig = hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+req = urllib.request.Request(
+    server + "/webhooks/github",
+    body,
+    {
+        "X-Hub-Signature-256": "sha256=" + sig,
+        "X-GitHub-Delivery": str(uuid.uuid4()),
+        "X-GitHub-Event": "check_suite",
+    },
+)
+for _ in range(2):
+    with urllib.request.urlopen(req) as response:
+        assert response.status == 202
+checks = received("github")
+assert [e["data"]["pr"] for e in checks] == [130, 131]
+assert len({e["id"] for e in checks}) == 2
+assert all(e["actor"]["name"] == "alex" and e["repo"] == "acme/web" for e in checks)
+assert [output(j).strip() for j in finished(2)] == ["130", "131"]

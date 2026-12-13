@@ -1,0 +1,154 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"wireway/event"
+	"wireway/internal/check"
+	"wireway/internal/daemon"
+	"wireway/internal/run"
+)
+
+func (o options) fail(code int, msg any) int {
+	if msg == errUsage {
+		msg = usage
+	}
+	if o.json {
+		json.NewEncoder(os.Stderr).Encode(map[string]any{"error": fmt.Sprint(msg), "code": code})
+	} else {
+		fmt.Fprintln(os.Stderr, msg)
+	}
+	return code
+}
+
+func (o options) show(v any) int {
+	if !o.json {
+		if s, ok := v.(string); ok {
+			fmt.Println(s)
+			return 0
+		}
+	}
+	enc := json.NewEncoder(os.Stdout)
+	if !o.json {
+		enc.SetIndent("", "  ")
+	}
+	enc.Encode(v)
+	return 0
+}
+
+func (o options) call(req daemon.Request) int {
+	conn, err := net.DialTimeout("unix", check.Socket(), 3*time.Second)
+	if err != nil {
+		return o.fail(75, "daemon unavailable: "+err.Error())
+	}
+	defer conn.Close()
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		return o.fail(75, err)
+	}
+	if req.Op == "run" && !req.Detach {
+		go forwardInput(conn.(*net.UnixConn))
+	}
+	decoder := json.NewDecoder(conn)
+	for {
+		var frame daemon.Frame
+		if err := decoder.Decode(&frame); err != nil {
+			return o.fail(75, "daemon disconnected")
+		}
+		if frame.Started != "" {
+			stop := cancelOnSignal(frame.Started)
+			defer stop()
+		}
+		o.printFrame(req, frame)
+		if frame.Message != "" {
+			return o.fail(frame.Code, frame.Message)
+		}
+		if frame.Done {
+			return frame.Code
+		}
+	}
+}
+
+func forwardInput(conn *net.UnixConn) {
+	defer conn.CloseWrite()
+	io.Copy(conn, os.Stdin)
+}
+
+func cancelOnSignal(id string) func() {
+	signals := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case <-done:
+			return
+		case <-signals:
+			client, err := net.DialTimeout("unix", check.Socket(), 3*time.Second)
+			if err != nil {
+				return
+			}
+			defer client.Close()
+			json.NewEncoder(client).Encode(daemon.Request{Op: "cancel", ID: id})
+		}
+	}()
+	return func() {
+		signal.Stop(signals)
+		close(done)
+	}
+}
+
+func (o options) printFrame(req daemon.Request, frame daemon.Frame) {
+	if o.json {
+		if frame.Out != nil || frame.Err != nil {
+			json.NewEncoder(os.Stdout).Encode(frame)
+		}
+		if frame.Value != nil {
+			fmt.Println(string(frame.Value))
+		}
+		return
+	}
+	os.Stdout.Write(frame.Out)
+	os.Stderr.Write(frame.Err)
+	if frame.Value == nil {
+		return
+	}
+	switch req.Op {
+	case "events":
+		fmt.Println(string(frame.Value))
+	case "log":
+		var job run.Job
+		json.Unmarshal(frame.Value, &job)
+		fmt.Fprintf(os.Stderr, "%s %s exit_code=%d\n", job.ID, job.Status, job.Code)
+	case "run", "wait":
+		if req.Detach {
+			var id string
+			if json.Unmarshal(frame.Value, &id) == nil {
+				fmt.Println(id)
+			}
+		}
+	case "runs":
+		printHistory(frame.Value, req.Count)
+	default:
+		var result any
+		event.DecodeJSON(frame.Value, &result)
+		o.show(result)
+	}
+}
+
+func printHistory(value json.RawMessage, count bool) {
+	if count {
+		fmt.Println(string(value))
+		return
+	}
+	var jobs []run.Job
+	json.Unmarshal(value, &jobs)
+	for _, job := range jobs {
+		fmt.Printf("%s  %-8s  %s  %s  %s  %s\n", job.ID, job.Status, job.Thread, job.Trigger, job.Dir, job.Reason)
+	}
+}

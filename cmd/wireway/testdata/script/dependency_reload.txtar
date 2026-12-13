@@ -1,0 +1,28 @@
+exec python3 $HARNESS case.py
+-- case.py --
+def install(version):
+    return Path(script("mytool", f"echo {version}"))
+
+
+add(cmd="mytool", extra='requires=[{cli="mytool@>=2.0.0"}]')
+start()
+assert "mytool" in js("status")["red"]["test"]
+install("2.0.0")
+cli("check")
+assert not js("status")["red"]
+emit()
+assert output(finished()[0]) == "2.0.0\n"
+
+install("1.0.0")
+assert "mytool" in cli("check", rc=1)
+assert js("status")["red"]
+tool = install("2.1.0")
+assert js("triggers")[0]["status"] == "green"
+assert not js("status")["red"]
+tool.unlink()
+assert js("triggers")[0]["status"] == "red"
+assert js("status")["red"]
+stop()
+assert "mytool" in cli("check", rc=1)
+install("3.0.0")
+cli("check")

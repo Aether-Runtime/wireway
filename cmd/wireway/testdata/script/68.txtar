@@ -1,0 +1,21 @@
+exec python3 $HARNESS case.py
+-- case.py --
+configure(1)
+start()
+assert (
+    cli(
+        "run",
+        "--thread",
+        "A",
+        "--",
+        "wireway",
+        "run",
+        "--thread",
+        "B",
+        "--",
+        "echo",
+        "child",
+    )
+    == "child"
+)
+assert len(finished(2)) == 2

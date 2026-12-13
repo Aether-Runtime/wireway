@@ -1,0 +1,15 @@
+exec python3 $HARNESS case.py
+-- case.py --
+secret()
+add(
+    cmd="wireway on " + ci + " -- printenv API_KEY",
+    extra='requires=[{secret="API_KEY"}]\nlimits={time="10m"}',
+)
+start()
+emit()
+finished()
+s = subs()[0]
+assert s["time"] == "10m" and s["secrets"] == ["API_KEY"]
+emit(ci)
+j = finished(2)[1]
+assert output(j) == "required\n" and j["spec"]["Limits"]["Time"] == "10m"

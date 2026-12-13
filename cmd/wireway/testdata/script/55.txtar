@@ -1,0 +1,10 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+cli("run", "--", "sh", "-c", "exit 2", rc=1)
+e = events()[0]
+assert (
+    e["type"] == "wireway.run.failed"
+    and e["data"]["reason"] == "exit_nonzero"
+    and "trigger" not in e["data"]
+)

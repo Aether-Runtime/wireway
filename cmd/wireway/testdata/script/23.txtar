@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(cmd="pwd")
+start()
+emit()
+assert output(finished()[0]).strip() == str(root / "test")

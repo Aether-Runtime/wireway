@@ -1,0 +1,19 @@
+exec python3 $HARNESS case.py
+-- case.py --
+configure(2)
+start()
+detach(
+    "touch a; while ! test -f b; do sleep .03; done; wireway run --thread B -- true",
+    "--thread",
+    "A",
+)
+detach(
+    "touch b; while ! test -f a; do sleep .03; done; wireway run --thread A -- true",
+    "--thread",
+    "B",
+)
+done = finished(4)
+assert (
+    len([j for j in done if j.get("reason") == "wait_cycle" and j["exit_code"] == 78])
+    == 1
+)

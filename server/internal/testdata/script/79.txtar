@@ -1,0 +1,3 @@
+send pull_request one closed
+count 1
+stream 0 1:github.pull_request.merged

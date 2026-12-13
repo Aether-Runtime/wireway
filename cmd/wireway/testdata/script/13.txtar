@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(cmd='echo "{title}"; printenv WIREWAY_P_1')
+start()
+path = root / "sentinel"
+title = "$(touch " + str(path) + ")"
+emit(title=title)
+assert output(finished()[0]).splitlines() == [title, title] and not path.exists()

@@ -1,0 +1,42 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV505",
+  "type": "github.pull_request.review",
+  "source": "github",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "alex",
+    "self": false
+  },
+  "subject": "github:acme/web#130",
+  "data": {
+    "number": 130,
+    "title": "Handle retries",
+    "url": "https://github.com/acme/web/pull/130",
+    "body": "Retry failed requests",
+    "draft": false,
+    "base": "main",
+    "head": {
+      "ref": "feat/retry",
+      "sha": "abc123",
+      "fork": false
+    },
+    "author": "alex",
+    "labels": [
+      "bug",
+      "agent"
+    ],
+    "review": {
+      "body": "Please add a test",
+      "author": "alex",
+      "state": "changes_requested",
+      "comments": [
+        {
+          "path": "main.go",
+          "line": 27,
+          "body": "Please add a test"
+        }
+      ]
+    }
+  },
+  "repo": "acme/web"
+}

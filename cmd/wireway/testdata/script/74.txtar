@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+on(review, "--until", merge, "--until", closed)
+emit(closed)
+assert not subs()

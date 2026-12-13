@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(extra='dir = "~/wireway/{title}"\nensure = "mkdir {dir}"')
+start()
+emit(title="../../etc")
+assert finished()[0]["dir"] == str(root / "etc")

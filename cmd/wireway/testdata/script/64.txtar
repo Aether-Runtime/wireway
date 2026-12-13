@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+for n in range(1, 4):
+    assert cli("run", "--thread", "one", "--", "printenv", "WIREWAY_THREAD_TURN") == str(
+        n
+    )

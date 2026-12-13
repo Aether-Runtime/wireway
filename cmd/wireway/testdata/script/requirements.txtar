@@ -1,0 +1,15 @@
+exec python3 $HARNESS case.py
+-- case.py --
+script("checker", 'echo "checker v1.3.1"')
+add(
+    cmd="echo ignore",
+    extra='requires=[{cli="checker@>=1.3.0"}, {check="false"}, {file="NOT_HERE"}]',
+)
+start()
+emit()
+j = finished()[0]
+assert j["reason"] == "requirement_failed"
+assert "false" in j["detail"] and "NOT_HERE" in j["detail"]
+assert not output(j)
+add(extra='requires=[{cli="checker@>=1.4.0"}]')
+assert "checker" in js("status")["red"]["test"]

@@ -1,0 +1,11 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(
+    "linear.issue.labeled", cmd="sleep .1; echo {thread}", extra='thread="{identifier}"'
+)
+start()
+emit("linear.issue.labeled")
+emit("linear.issue.labeled")
+value = cli("run", "--thread", "LIN-45", "--", "echo", "{thread}")
+a, b, c = finished(3)
+assert output(a).strip() == output(b).strip() == value and a["ended"] <= b["started"]

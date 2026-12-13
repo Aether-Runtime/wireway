@@ -1,0 +1,14 @@
+#!/bin/sh
+set -u
+
+bin="$HOME/.config/wireway/bin"
+"$bin/claude-thread" "$@"
+turn_status=$?
+
+if ! "$bin/follow-pr"; then
+  echo "agent-turn: follow-pr failed; this thread is not following its PR" >&2
+  if [ "$turn_status" -eq 0 ]; then
+    exit 1
+  fi
+fi
+exit "$turn_status"

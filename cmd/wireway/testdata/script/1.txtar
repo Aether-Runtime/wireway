@@ -1,0 +1,4 @@
+exec python3 $HARNESS case.py
+-- case.py --
+p = add(extra="typo=true")
+assert "test.toml:3: error" in cli("check", "--static", p, rc=1)

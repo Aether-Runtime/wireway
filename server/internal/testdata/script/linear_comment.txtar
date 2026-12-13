@@ -1,0 +1,22 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+kind = "linear.comment.created"
+on(kind, "--issue", "LIN-1778", cmd="echo {issue.identifier} {comment.author}")
+send_linear(
+    dict(
+        type="Comment",
+        action="create",
+        actor={"id": "user1", "name": "Author", "email": "author@example.org"},
+        url="https://linear.app/issue/LIN-1778/foo-bar#comment-example",
+        data={"id": "c1", "userId": "user1", "issueId": "id1", "body": "An update"},
+    ),
+    str(uuid.uuid4()),
+)
+(comment,) = received("linear")
+assert comment["subject"] == "linear:LIN-1778"
+assert comment["data"]["comment"] == {
+    "author": "author@example.org",
+    "body": "An update",
+}
+assert output(finished()[0]) == "LIN-1778 author@example.org\n"

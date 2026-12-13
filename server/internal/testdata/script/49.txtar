@@ -1,0 +1,4 @@
+send pull_request one opened
+expire
+send pull_request two synchronize
+stream 0 gap 2:github.pull_request.updated

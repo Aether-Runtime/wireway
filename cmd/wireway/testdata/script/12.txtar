@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(cmd="echo {title}")
+start()
+path = root / "sentinel"
+title = "a'b $(touch " + str(path) + ")"
+emit(title=title)
+assert output(finished()[0]).strip() == title and not path.exists()

@@ -1,0 +1,40 @@
+exec python3 $HARNESS case.py
+-- case.py --
+configure(1)
+script("mytool", "echo 2.1.0")
+add(
+    extra="""
+requires = [{cli="mytool@>=2.0.0"}]
+dir = "~/wireway/delayed"
+ensure = "mkdir {dir}"
+"""
+)
+start()
+detach("touch waiting; while ! test -f release; do sleep .03; done")
+wait(lambda: Path("waiting").exists())
+event = emit()
+assert jobs()[1]["status"] == "queued"
+script("mytool", "echo 1.0.0")
+Path("release").touch()
+_, job = finished(2)
+assert job["status"] == "refused"
+assert not (root / "delayed").exists()
+assert js("status")["skipped_events"] == [event["id"] + " trigger_red"]
+assert js("status")["red"]
+script("mytool", "echo 2.0.0")
+cli("events", "replay", event["id"])
+assert finished(3)[2]["status"] == "done"
+assert not js("status")["red"]
+
+Path("release").unlink()
+Path("waiting").unlink()
+detach("touch waiting; while ! test -f release; do sleep .03; done")
+wait(lambda: Path("waiting").exists())
+emit()
+assert jobs()[-1]["status"] == "queued"
+add(cmd="echo replacement")
+assert js("triggers")[0]["status"] == "green"
+script("mytool", "echo 1.0.0")
+Path("release").touch()
+assert finished(5)[-1]["status"] == "refused"
+assert not js("status")["red"]

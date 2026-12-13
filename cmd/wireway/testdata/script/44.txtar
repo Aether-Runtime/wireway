@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(extra='requires=[{secret="MISSING"}]')
+start()
+emit()
+assert js("status")["red"] and "trigger_red" in cli("status")
+assert any(e["type"] == "wireway.trigger.red" for e in events()) and not jobs()

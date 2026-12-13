@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+on(review, "--once")
+emit(review)
+emit(review)
+assert len(finished()) == 1 and not subs()

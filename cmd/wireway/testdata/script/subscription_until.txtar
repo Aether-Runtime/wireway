@@ -1,0 +1,14 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+merged = on(review, "--until", merge)
+unmerged = on(review, "--until", closed)
+assert merged != unmerged
+both = on(review, "--until", merge, "--until", closed)
+assert both == on(review, "--until", closed, "--until", merge, "--until", merge)
+emit(merge)
+assert [s["id"] for s in subs()] == [unmerged]
+emit(review)
+assert len(finished()) == 1
+emit(closed)
+assert not subs()

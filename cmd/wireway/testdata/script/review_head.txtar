@@ -1,0 +1,36 @@
+exec python3 $HARNESS case.py
+-- case.py --
+checkout, _ = example_checkout("review-prs")
+git("checkout", "-b", "feature", cwd=checkout)
+script("claude", "git rev-parse HEAD")
+script("gh", "exit 0")
+start()
+
+
+def push_and_review(text, action):
+    (checkout / "demo").write_text(text)
+    git("add", "demo", cwd=checkout)
+    git("commit", "-m", text, cwd=checkout)
+    git("push", "origin", "HEAD", cwd=checkout)
+    sha = git("rev-parse", "HEAD", cwd=checkout)
+    head = dict(ref="feature", fork=False, sha=sha)
+    emit(pr + action, head=head)
+    job = finished()[-1]
+    assert job["status"] == "done", output(job, "stderr")
+    assert output(job).splitlines()[-1] == sha
+    return Path(job["dir"]), head
+
+
+first, _ = push_and_review("first", "opened")
+second, head = push_and_review("updated", "ready")
+assert first != second
+git("checkout", "--detach", "HEAD~1", cwd=second)
+emit(pr + "ready", head=head)
+stale = finished(3)[-1]
+assert stale["status"] != "done" and not output(stale)
+git("checkout", "--detach", head["sha"], cwd=second)
+(second / "notes").write_text("keep")
+emit(pr + "ready", head=head)
+dirty = finished(4)[-1]
+assert dirty.get("reason") == "requirement_failed" and not output(dirty)
+assert (second / "notes").read_text() == "keep"

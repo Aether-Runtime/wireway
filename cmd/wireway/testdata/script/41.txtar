@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+Path("d").mkdir()
+on(directory=root / "d")
+Path("d").rmdir()
+e = emit(review)
+assert not subs() and e in events() and not jobs()

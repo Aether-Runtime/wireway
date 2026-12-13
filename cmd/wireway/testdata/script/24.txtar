@@ -1,0 +1,7 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+detach("sleep .2", "--thread", "A")
+detach("true", "--thread", "A")
+a, b = finished(2)
+assert a["ended"] <= b["started"]

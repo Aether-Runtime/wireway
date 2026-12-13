@@ -1,0 +1,9 @@
+exec python3 $HARNESS case.py
+-- case.py --
+shutil.copy(repo / "examples/triggers/review-prs.toml", triggers)
+start()
+e = emit(head={"fork": True, "ref": "feat", "sha": "abc"})
+assert (
+    not js("triggers", "test", "review-prs", "--event", e["id"])["matches"]
+    and not jobs()
+)

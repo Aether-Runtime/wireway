@@ -1,0 +1,30 @@
+name: Conformance
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: wireway-test
+          POSTGRES_DB: wireway
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d wireway"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CGO_ENABLED: '0'
+      WIREWAY_TEST_DATABASE_URL: postgres://postgres:wireway-test@localhost:5432/wireway?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            go.sum
+            server/go.sum
+      - run: make verify

@@ -1,0 +1,4 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+assert cli("run", "--", "printf", "<%s>\\n", "a b", "$HOME") == "<a b>\n<$HOME>"

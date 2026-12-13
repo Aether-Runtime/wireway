@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(cmd="echo abc def | awk '{print $1}'")
+start()
+emit()
+assert output(finished()[0]).strip() == "abc"

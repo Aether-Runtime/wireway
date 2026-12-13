@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(cmd="cat")
+start()
+e = emit()
+assert output(finished()[0]) == json.dumps(e, separators=(",", ":"))

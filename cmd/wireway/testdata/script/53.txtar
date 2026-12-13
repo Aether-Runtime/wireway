@@ -1,0 +1,16 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+cli(
+    "run",
+    "--dir",
+    "new",
+    "--ensure",
+    "mkdir {dir}; exit 1",
+    "--",
+    "touch",
+    "ran",
+    rc=78,
+)
+refuse("ensure_failed")
+assert Path("new").exists() and not Path("new/ran").exists()

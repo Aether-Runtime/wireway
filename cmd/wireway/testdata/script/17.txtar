@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add(
+    "linear.issue.labeled", extra='dir = "~/wireway/{identifier}"\nensure = "mkdir {dir}"'
+)
+start()
+emit("linear.issue.labeled")
+assert finished()[0]["dir"] == str(root / "lin-45")

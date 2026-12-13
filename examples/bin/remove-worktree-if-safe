@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+
+dir=$1
+
+skip() {
+  printf '%s: %s\n' "$1" "$dir"
+  exit 0
+}
+
+[ -d "$dir" ] || exit 0
+active=$(wireway runs --dir "$dir" --active --count) || skip "unverifiable"
+[ "$active" = 0 ] || skip "busy"
+
+cd "$dir"
+status=$(git status --porcelain) || skip "unverifiable"
+[ -z "$status" ] || skip "dirty"
+
+if [ "$#" -gt 1 ]; then
+  merged_head=$2
+  [ -n "$merged_head" ] || skip "missing PR head"
+  local_head=$(git rev-parse --verify HEAD) || skip "unverifiable"
+  [ "$local_head" = "$merged_head" ] || skip "HEAD differs from merged PR"
+else
+  upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || echo origin/main)
+  git merge-base --is-ancestor HEAD "$upstream" 2>/dev/null || skip "unpushed or unverifiable"
+fi
+
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+trash="$HOME/.local/share/wireway/trash"
+destination="$trash/$(basename "$dir")-$(date +%Y%m%d%H%M%S)-${WIREWAY_RUN:-$$}"
+cd /
+mkdir -p "$trash"
+git --git-dir="$common" worktree move "$dir" "$destination"

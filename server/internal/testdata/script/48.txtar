@@ -1,0 +1,6 @@
+send pull_request one opened
+stream 0 1:github.pull_request.opened
+send pull_request two synchronize
+send pull_request three closed
+stream 1 2:github.pull_request.updated 3:github.pull_request.merged
+count 3

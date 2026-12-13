@@ -1,0 +1,8 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+on(merge, "--once")
+detach("sleep .3", "--thread", "T")
+emit(merge)
+a, b = finished(2)
+assert a["ended"] <= b["started"] and not subs()

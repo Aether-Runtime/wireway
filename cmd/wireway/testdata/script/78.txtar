@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+cli("on", merge, "--dir", root, "--", "echo", "--pr", "130")
+emit(merge, number=131)
+assert output(finished()[0]) == "--pr 130\n"

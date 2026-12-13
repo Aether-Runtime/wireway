@@ -1,0 +1,11 @@
+exec python3 $HARNESS case.py
+-- case.py --
+add("wireway.run.finished")
+start()
+cli("run", "--", "true")
+done = finished(10)
+assert (
+    len(done) == 10
+    and done[-2]["depth"] == 8
+    and done[-1]["reason"] == "chain_too_deep"
+)

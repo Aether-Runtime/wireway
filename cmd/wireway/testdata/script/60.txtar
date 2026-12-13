@@ -1,0 +1,15 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+for key in ["one", "two"]:
+    detach(
+        "true",
+        "--dir",
+        "sub",
+        "--thread",
+        key,
+        "--ensure",
+        "echo ensured >> calls; sleep .15; mkdir {dir}",
+    )
+assert all(j["status"] == "done" for j in finished(2))
+assert Path("calls").read_text() == "ensured\n"

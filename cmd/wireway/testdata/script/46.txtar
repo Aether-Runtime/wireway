@@ -1,0 +1,6 @@
+exec python3 $HARNESS case.py
+-- case.py --
+p = root / "broken.toml"
+p.write_text('on="no.such"')
+cli("add", p, rc=1)
+assert not (triggers / "broken.toml").exists()

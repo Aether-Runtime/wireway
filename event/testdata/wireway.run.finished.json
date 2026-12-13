@@ -1,0 +1,23 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV517",
+  "type": "wireway.run.finished",
+  "source": "wireway",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "wireway",
+    "self": false
+  },
+  "subject": "wireway:run_01KBP30HT413SV0K834TGZV5XM",
+  "data": {
+    "run": "run_01KBP30HT413SV0K834TGZV5XM",
+    "trigger": "example",
+    "dir": "/home/user/wireway/example",
+    "status": "done",
+    "exit_code": 0,
+    "cause": "manual",
+    "depth": 0,
+    "thread": "fe5bf075-bfa9-4313-873e-a85ea359d485",
+    "output_tail": "ok\n"
+  },
+  "repo": "acme/web"
+}

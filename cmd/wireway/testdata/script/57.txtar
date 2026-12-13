@@ -1,0 +1,5 @@
+exec python3 $HARNESS case.py
+-- case.py --
+race(2)
+a, b = jobs()
+assert a["dir"] == b["dir"] and a["thread"] != b["thread"]

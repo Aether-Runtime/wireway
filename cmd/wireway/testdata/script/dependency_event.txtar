@@ -1,0 +1,51 @@
+exec python3 $HARNESS case.py
+-- case.py --
+probe = home / "versions"
+
+
+def install(version):
+    return Path(
+        script("deploytool", f'echo {version} >> "$HOME/versions"\necho {version}')
+    )
+
+
+add(
+    cmd="echo deployed",
+    extra="""
+match = {number=130}
+requires = [{cli="deploytool@>=2.0.0"}]
+dir = "~/wireway/new"
+ensure = "mkdir {dir}"
+""",
+)
+start()
+assert js("status")["red"]
+install("1.0.0")
+time.sleep(1.1)
+emit(number=131)
+emit(self=True)
+assert js("status")["red"]
+assert not probe.exists()
+
+missed = emit()
+assert not jobs() and not (root / "new").exists()
+assert js("status")["skipped_events"] == [missed["id"] + " trigger_red"]
+assert probe.read_text().splitlines() == ["1.0.0"]
+
+tool = install("2.0.0")
+emit()
+assert output(finished()[0]) == "deployed\n"
+assert not js("status")["red"]
+assert probe.read_text().splitlines() == ["1.0.0", "2.0.0"]
+
+tool.unlink()
+emit()
+emit()
+assert len(jobs()) == 1
+assert "deploytool" in js("status")["red"]["test"]
+assert len([e for e in events() if e["type"] == "wireway.trigger.red"]) == 2
+install("2.1.0")
+cli("events", "replay", missed["id"])
+assert output(finished(2)[1]) == "deployed\n"
+assert not js("status")["red"]
+assert all(missed["id"] not in e for e in js("status")["skipped_events"])

@@ -1,0 +1,24 @@
+exec python3 $HARNESS case.py
+-- case.py --
+start()
+payload = "hello\nworld " * 10000
+assert cli("run", "--", "cat", input=payload) == payload.strip()
+assert len(events()[0]["data"]["output_tail"].encode()) == 4096
+assert (
+    cli(
+        "run",
+        "--",
+        "sh",
+        "-c",
+        'id=$(wireway run --detach -- echo waited); wireway runs wait "$id"',
+    )
+    == "waited"
+)
+j = detach("exec sleep 120")
+wait(lambda: jobs()[-1].get("pid"))
+cli("runs", "cancel", j)
+cli("runs", "wait", j, rc=1)
+assert jobs()[-1]["status"] == "failed"
+cli("on", "github.check.failed", "--dir", root, "--", "true")
+cli("subs", "rm", subs()[0]["id"])
+assert not subs()

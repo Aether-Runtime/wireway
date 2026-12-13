@@ -1,0 +1,9 @@
+/bin/
+/go.work
+/go.work.sum
+.env
+*.pem
+*.db
+*.db-shm
+*.db-wal
+__pycache__/

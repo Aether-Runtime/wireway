@@ -1,0 +1,21 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV514",
+  "type": "linear.comment.created",
+  "source": "linear",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "alex",
+    "self": false
+  },
+  "subject": "linear:LIN-45",
+  "data": {
+    "issue": {
+      "identifier": "LIN-45",
+      "title": "Handle retries"
+    },
+    "comment": {
+      "body": "Please add a test",
+      "author": "alex"
+    }
+  }
+}
