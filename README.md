@@ -168,4 +168,4 @@ make verify
 
 This runs both modules' vet and test commands plus the static recipe check. The timeout test takes about 70 seconds. For just the server integration suite use `make integration`. Without the database variable, plain `go test ./...` in `server/` skips database-dependent cases. CI supplies PostgreSQL 17.
 
-See [the lifecycle test](examples/lifecycle.py), [recipe setup](examples/README.md), [implementation notes](docs/architecture.md), and [the draft with updated naming](docs/spec.md). The MIT license covers this implementation.
+See [the lifecycle test](examples/lifecycle.py), [recipe setup](examples/README.md), [implementation notes](docs/architecture.md), and [the draft with updated naming](docs/spec.md). The Apache 2.0 license covers this implementation.
