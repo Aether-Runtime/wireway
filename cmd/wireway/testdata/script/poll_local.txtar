@@ -96,8 +96,7 @@ queries = ["repo:acme/web is:issue label:agent"]
 
     # Verify follow-pr respects ~/.config/wireway/reviewers when present.
     checkout, _ = example_checkout("implement-github")
-    cli("check")
-    (config / "reviewers").write_text("# trusted teammates\nalice\nbob\n")
+    script("claude", "exit 0")
     script(
         "gh",
         """case "$1 $2" in
@@ -106,6 +105,8 @@ queries = ["repo:acme/web is:issue label:agent"]
 "pr view") echo 2025-01-01T00:00:00Z ;;
 esac""",
     )
+    cli("check")
+    (config / "reviewers").write_text("# trusted teammates\nalice\nbob\n")
     wt = home / "wt/web/rev-check"
     git("worktree", "add", "-b", "rev-check", wt, "origin/main", cwd=checkout)
     cli("run", "--dir", wt, "--thread", "rev-check", "--", config / "bin/follow-pr")
