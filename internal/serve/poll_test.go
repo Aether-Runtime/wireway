@@ -1,0 +1,311 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"wireway/event"
+)
+
+func TestGitHubPollerLifecycleAndETag(t *testing.T) {
+	ctx := context.Background()
+
+	var mu sync.Mutex
+	phase := 1
+	notModifiedCount := 0
+
+	writeJSON := func(w http.ResponseWriter, r *http.Request, etag string, v any) {
+		if r.Header.Get("If-None-Match") == etag {
+			mu.Lock()
+			notModifiedCount++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(v)
+	}
+
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		p := phase
+		mu.Unlock()
+
+		switch r.URL.Path {
+		case "/search/issues":
+			items := []map[string]any{}
+			if p <= 2 {
+				items = append(items,
+					map[string]any{
+						"number": 1, "title": "Old issue", "html_url": "https://github.com/acme/web/issues/1",
+						"repository_url": "https://api.github.com/repos/acme/web", "state": "open",
+						"user": map[string]any{"login": "alex"}, "labels": []map[string]any{{"name": "agent"}},
+					},
+					map[string]any{
+						"number": 10, "title": "Existing PR", "html_url": "https://github.com/acme/web/pull/10",
+						"repository_url": "https://api.github.com/repos/acme/web", "state": "open",
+						"user": map[string]any{"login": "alex"}, "pull_request": map[string]any{},
+					},
+				)
+				writeJSON(w, r, `"search-v1"`, map[string]any{"items": items})
+				return
+			}
+			if p == 3 {
+				items = append(items,
+					map[string]any{
+						"number": 1, "title": "Old issue", "html_url": "https://github.com/acme/web/issues/1",
+						"repository_url": "https://api.github.com/repos/acme/web", "state": "open",
+						"user": map[string]any{"login": "alex"}, "labels": []map[string]any{{"name": "agent"}},
+					},
+					map[string]any{
+						"number": 2, "title": "New issue", "html_url": "https://github.com/acme/web/issues/2",
+						"repository_url": "https://api.github.com/repos/acme/web", "state": "open",
+						"user": map[string]any{"login": "alex"}, "labels": []map[string]any{{"name": "agent"}},
+					},
+					map[string]any{
+						"number": 10, "title": "Existing PR", "html_url": "https://github.com/acme/web/pull/10",
+						"repository_url": "https://api.github.com/repos/acme/web", "state": "open",
+						"user": map[string]any{"login": "alex"}, "pull_request": map[string]any{},
+					},
+				)
+				writeJSON(w, r, `"search-v3"`, map[string]any{"items": items})
+				return
+			}
+			// Phase 4: PR #10 merged, no longer returned by open search.
+			writeJSON(w, r, `"search-v4"`, map[string]any{"items": []map[string]any{}})
+
+		case "/repos/acme/web/issues/2/events":
+			writeJSON(w, r, `"ie-2"`, []map[string]any{
+				{"event": "labeled", "actor": map[string]any{"login": "bob"}, "label": map[string]any{"name": "agent"}},
+			})
+
+		case "/repos/acme/web/pulls/10":
+			if p < 4 {
+				writeJSON(w, r, `"pr10-open"`, map[string]any{
+					"number": 10, "title": "Existing PR", "state": "open", "draft": false, "merged": false,
+					"html_url": "https://github.com/acme/web/pull/10",
+					"user":     map[string]any{"login": "alex"},
+					"head":     map[string]any{"ref": "feat", "sha": "sha1", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+					"base":     map[string]any{"ref": "main", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				})
+				return
+			}
+			writeJSON(w, r, `"pr10-merged"`, map[string]any{
+				"number": 10, "title": "Existing PR", "state": "closed", "draft": false, "merged": true,
+				"html_url":  "https://github.com/acme/web/pull/10",
+				"user":      map[string]any{"login": "alex"},
+				"merged_by": map[string]any{"login": "alice"},
+				"head":      map[string]any{"ref": "feat", "sha": "finalsha", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				"base":      map[string]any{"ref": "main", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+			})
+
+		case "/repos/acme/web/pulls/10/reviews":
+			reviews := []map[string]any{{"id": 100, "state": "COMMENTED", "body": "old", "user": map[string]any{"login": "alex"}}}
+			etag := `"rev-v1"`
+			if p >= 3 {
+				reviews = append(reviews, map[string]any{"id": 101, "state": "CHANGES_REQUESTED", "body": "fix it", "user": map[string]any{"login": "carol"}})
+				etag = `"rev-v3"`
+			}
+			writeJSON(w, r, etag, reviews)
+
+		case "/repos/acme/web/pulls/10/reviews/101/comments":
+			writeJSON(w, r, `"rc-101"`, []map[string]any{
+				{"path": "main.go", "original_line": 12, "body": "handle nil"},
+			})
+
+		case "/repos/acme/web/issues/10/comments":
+			comments := []map[string]any{{"id": 200, "body": "old", "user": map[string]any{"login": "alex"}}}
+			etag := `"cmt-v1"`
+			if p >= 3 {
+				comments = append(comments, map[string]any{"id": 201, "body": "ping", "user": map[string]any{"login": "dave"}})
+				etag = `"cmt-v3"`
+			}
+			writeJSON(w, r, etag, comments)
+
+		case "/repos/acme/web/commits/sha1/check-runs":
+			runs := []map[string]any{{"id": 300, "name": "old-fail", "status": "completed", "conclusion": "failure"}}
+			etag := `"cr-v1"`
+			if p >= 3 {
+				runs = append(runs, map[string]any{
+					"id": 301, "name": "unit-tests", "status": "completed", "conclusion": "timed_out",
+					"app": map[string]any{"slug": "github-actions"},
+				})
+				etag = `"cr-v3"`
+			}
+			writeJSON(w, r, etag, map[string]any{"check_runs": runs})
+
+		case "/repos/acme/web/commits/sha1/status":
+			statuses := []map[string]any{}
+			etag := `"st-v1"`
+			if p >= 3 {
+				statuses = append(statuses, map[string]any{
+					"id": 401, "context": "buildkite/tests", "state": "failure",
+					"creator": map[string]any{"login": "buildkite[bot]"},
+				})
+				etag = `"st-v3"`
+			}
+			writeJSON(w, r, etag, map[string]any{"statuses": statuses})
+
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:             ":memory:",
+		NoAuth:             true,
+		GitHubMode:         "poll",
+		GitHubQueries:      []string{"repo:acme/web"},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "test-token",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Phase 1: Baseline poll must emit zero events.
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if msgs, _ := srv.db.Read(ctx, 0); len(msgs) != 0 {
+		t.Fatalf("baseline poll emitted %d events, want 0", len(msgs))
+	}
+
+	// Phase 2: Unchanged state -> ETag 304 responses, still 0 events.
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got304 := notModifiedCount
+	mu.Unlock()
+	if got304 == 0 {
+		t.Fatal("expected conditional ETag 304 Not Modified responses")
+	}
+	if msgs, _ := srv.db.Read(ctx, 0); len(msgs) != 0 {
+		t.Fatalf("unchanged poll emitted %d events, want 0", len(msgs))
+	}
+
+	// Phase 3: New issue + label, review + inline comment, PR comment, failed check-run + commit status.
+	mu.Lock()
+	phase = 3
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Repeat phase 3 poll -> zero duplicates.
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, err := srv.db.Read(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byType := map[string][]event.Event{}
+	for _, m := range msgs {
+		var ev event.Event
+		if err := event.DecodeJSON(m.Event, &ev); err != nil {
+			t.Fatal(err)
+		}
+		byType[ev.Type] = append(byType[ev.Type], ev)
+	}
+	if len(byType["github.issue.opened"]) != 1 || len(byType["github.issue.labeled"]) != 1 {
+		t.Fatalf("unexpected issue events: %+v", byType)
+	}
+	if byType["github.issue.labeled"][0].Actor.Name != "bob" {
+		t.Fatalf("expected label actor bob, got %+v", byType["github.issue.labeled"][0].Actor)
+	}
+	if len(byType["github.pull_request.review"]) != 1 {
+		t.Fatalf("expected 1 review event, got %d", len(byType["github.pull_request.review"]))
+	}
+	rev := byType["github.pull_request.review"][0].Data["review"].(event.Data)
+	comments := rev["comments"].([]any)
+	if rev["state"] != "changes_requested" || len(comments) != 1 || comments[0].(event.Data)["line"] != json.Number("12") {
+		t.Fatalf("unexpected review payload: %+v", rev)
+	}
+	if len(byType["github.pull_request.comment"]) != 1 {
+		t.Fatalf("expected 1 PR comment event, got %d", len(byType["github.pull_request.comment"]))
+	}
+	if len(byType["github.check.failed"]) != 2 {
+		t.Fatalf("expected 2 failed check events (check-run + commit status), got %d", len(byType["github.check.failed"]))
+	}
+
+	// Phase 4: PR #10 squash-merged -> emits github.pull_request.merged with final head.sha.
+	mu.Lock()
+	phase = 4
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	all, err := srv.db.Read(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged event.Event
+	if err := event.DecodeJSON(all[len(all)-1].Event, &merged); err != nil {
+		t.Fatal(err)
+	}
+	if merged.Type != "github.pull_request.merged" || merged.Actor.Name != "alice" || merged.Data["head"].(event.Data)["sha"] != "finalsha" {
+		t.Fatalf("unexpected merged event: %+v", merged)
+	}
+}
+
+func TestLoadConfigAndPollValidation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "serve.toml")
+	src := `
+listen = "127.0.0.1:8090"
+no_auth = true
+
+[github]
+mode = "poll"
+interval = "15s"
+events = ["issues", "pull_request"]
+queries = ["repo:acme/web is:pr author:@me"]
+`
+	if err := os.WriteFile(path, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.NoAuth || cfg.GitHub.Mode != "poll" || len(cfg.GitHub.Queries) != 1 {
+		t.Fatalf("unexpected loaded config: %+v", cfg)
+	}
+
+	// Poll mode without token must fail clearly.
+	if _, err := Open(context.Background(), Options{
+		DBPath:        ":memory:",
+		NoAuth:        true,
+		GitHubMode:    "poll",
+		GitHubQueries: []string{"repo:acme/web"},
+	}); err == nil {
+		t.Fatal("expected poll mode without token to fail")
+	}
+
+	// Unknown field in serve.toml must fail.
+	bad := filepath.Join(dir, "bad.toml")
+	_ = os.WriteFile(bad, []byte("unknown_key = true\n"), 0600)
+	if _, err := LoadConfig(bad, true); err == nil {
+		t.Fatal("expected unknown field error")
+	}
+}

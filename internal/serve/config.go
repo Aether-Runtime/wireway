@@ -1,0 +1,108 @@
+package serve
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"wireway/internal/check"
+	"wireway/internal/render"
+)
+
+type GitHubConfig struct {
+	Mode     string   `toml:"mode"`
+	APIURL   string   `toml:"api_url"`
+	Interval string   `toml:"interval"`
+	Bot      string   `toml:"bot"`
+	Events   []string `toml:"events"`
+	Queries  []string `toml:"queries"`
+}
+
+type LinearConfig struct {
+	AppID string `toml:"app_id"`
+}
+
+type FileConfig struct {
+	Listen    string       `toml:"listen"`
+	PublicURL string       `toml:"public_url"`
+	DB        string       `toml:"db"`
+	NoAuth    bool         `toml:"no_auth"`
+	GitHub    GitHubConfig `toml:"github"`
+	Linear    LinearConfig `toml:"linear"`
+}
+
+func DefaultConfigPath() string {
+	return filepath.Join(check.ConfigDir(), "serve.toml")
+}
+
+func LoadConfig(path string, explicit bool) (FileConfig, error) {
+	if path == "" {
+		path = DefaultConfigPath()
+	} else {
+		path = render.Expand(path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !explicit && os.IsNotExist(err) {
+			return FileConfig{}, nil
+		}
+		return FileConfig{}, err
+	}
+	var cfg FileConfig
+	dec := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return FileConfig{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if cfg.DB != "" {
+		cfg.DB = render.Expand(cfg.DB)
+	}
+	return cfg, nil
+}
+
+func validateGitHubConfig(mode string, events []string, interval time.Duration, queries []string, hasToken bool) error {
+	switch mode {
+	case "", "webhook", "poll":
+	default:
+		return fmt.Errorf("invalid github mode %q (expected \"webhook\" or \"poll\")", mode)
+	}
+	for _, ev := range events {
+		if !slices.Contains(githubEvents, ev) {
+			return fmt.Errorf("unsupported github event %q", ev)
+		}
+	}
+	if mode == "poll" {
+		if len(queries) == 0 {
+			return fmt.Errorf("github poll mode requires at least one query (set [github].queries or --poll-github)")
+		}
+		if !hasToken {
+			return fmt.Errorf("github poll mode requires GITHUB_TOKEN or `gh auth login`")
+		}
+		if interval <= 0 {
+			return fmt.Errorf("invalid github poll interval")
+		}
+	}
+	return nil
+}
+
+func normalizeGitHubAPIURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" {
+		return strings.TrimRight(raw, "/")
+	}
+	if env := strings.TrimSpace(os.Getenv("GITHUB_API_URL")); env != "" {
+		return strings.TrimRight(env, "/")
+	}
+	if host := strings.TrimSpace(os.Getenv("GH_HOST")); host != "" && !strings.EqualFold(host, "github.com") {
+		host = strings.TrimPrefix(host, "https://")
+		host = strings.TrimPrefix(host, "http://")
+		host = strings.TrimRight(host, "/")
+		return "https://" + host + "/api/v3"
+	}
+	return ""
+}

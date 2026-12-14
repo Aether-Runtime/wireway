@@ -1,0 +1,694 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"wireway/event"
+)
+
+type githubPoller struct {
+	db       *store
+	api      githubAPI
+	queries  []string
+	events   map[string]bool
+	interval time.Duration
+
+	mu    sync.Mutex
+	etags map[string]string
+}
+
+func newGitHubPoller(db *store, api githubAPI, queries, events []string, interval time.Duration) *githubPoller {
+	ev := make(map[string]bool, len(events))
+	for _, name := range events {
+		ev[name] = true
+	}
+	return &githubPoller{
+		db:       db,
+		api:      api,
+		queries:  queries,
+		events:   ev,
+		interval: interval,
+		etags:    map[string]string{},
+	}
+}
+
+func (p *githubPoller) run(ctx context.Context) {
+	_ = p.pollOnce(ctx)
+	ticker := time.NewTicker(p.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = p.pollOnce(ctx)
+		}
+	}
+}
+
+type ghSearchResponse struct {
+	Items []ghSearchItem `json:"items"`
+}
+
+type ghSearchItem struct {
+	Number        int              `json:"number"`
+	Title         string           `json:"title"`
+	Body          string           `json:"body"`
+	URL           string           `json:"html_url"`
+	RepositoryURL string           `json:"repository_url"`
+	State         string           `json:"state"`
+	Draft         bool             `json:"draft"`
+	User          ghUser           `json:"user"`
+	Labels        []ghLabel        `json:"labels"`
+	PullRequest   *json.RawMessage `json:"pull_request"`
+}
+
+type ghPRDetail struct {
+	ghItem
+	State    string `json:"state"`
+	MergedBy ghUser `json:"merged_by"`
+	Base     struct {
+		Ref  string `json:"ref"`
+		Repo ghRepo `json:"repo"`
+	} `json:"base"`
+}
+
+type ghIssueEvent struct {
+	Event string  `json:"event"`
+	Actor ghUser  `json:"actor"`
+	Label ghLabel `json:"label"`
+}
+
+type ghReviewItem struct {
+	ID    int64  `json:"id"`
+	Body  string `json:"body"`
+	State string `json:"state"`
+	User  ghUser `json:"user"`
+}
+
+type ghCommentItem struct {
+	ID   int64  `json:"id"`
+	Body string `json:"body"`
+	User ghUser `json:"user"`
+}
+
+type ghCheckRunsResponse struct {
+	CheckRuns []struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+		App        struct {
+			Slug string `json:"slug"`
+		} `json:"app"`
+	} `json:"check_runs"`
+}
+
+type ghStatusResponse struct {
+	Statuses []struct {
+		ID      int64  `json:"id"`
+		Context string `json:"context"`
+		State   string `json:"state"`
+		Creator ghUser `json:"creator"`
+	} `json:"statuses"`
+}
+
+type issueSnapshot struct {
+	Labels []string `json:"labels"`
+}
+
+type prSnapshot struct {
+	Repo          string          `json:"repo"`
+	Number        int             `json:"number"`
+	HeadSHA       string          `json:"head_sha"`
+	HeadRef       string          `json:"head_ref"`
+	Draft         bool            `json:"draft"`
+	LastReviewID  int64           `json:"last_review_id"`
+	LastCommentID int64           `json:"last_comment_id"`
+	SeenChecks    map[string]bool `json:"seen_checks,omitempty"`
+}
+
+func (p *githubPoller) getConditional(ctx context.Context, path string, out any) (modified bool, err error) {
+	base := p.api.Base
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	client := p.api.Client
+	if client == nil {
+		client = &http.Client{Timeout: 20 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if p.api.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+p.api.Token)
+	}
+	p.mu.Lock()
+	etag := p.etags[path]
+	p.mu.Unlock()
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("github api %s: status %d", path, resp.StatusCode)
+	}
+	if next := resp.Header.Get("ETag"); next != "" {
+		p.mu.Lock()
+		p.etags[path] = next
+		p.mu.Unlock()
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func repoFromURL(raw string) string {
+	_, rest, ok := strings.Cut(raw, "/repos/")
+	if !ok {
+		return ""
+	}
+	rest = strings.TrimRight(rest, "/")
+	if !ValidRepo(rest) {
+		return ""
+	}
+	return rest
+}
+
+func normalizeSearchQuery(q string) string {
+	q = strings.TrimSpace(q)
+	lower := strings.ToLower(q)
+	if !strings.Contains(lower, "is:open") && !strings.Contains(lower, "is:closed") && !strings.Contains(lower, "state:") {
+		q += " is:open"
+	}
+	return q
+}
+
+func (p *githubPoller) pollOnce(ctx context.Context) error {
+	var firstErr error
+	recordErr := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+
+	discoveredPRs := map[string]bool{}
+	for _, rawQuery := range p.queries {
+		seeded, err := p.isSeeded(ctx, rawQuery)
+		if err != nil {
+			recordErr(err)
+			continue
+		}
+		q := normalizeSearchQuery(rawQuery)
+		endpoint := "/search/issues?q=" + url.QueryEscape(q) + "&sort=updated&order=desc&per_page=50"
+		var result ghSearchResponse
+		modified, err := p.getConditional(ctx, endpoint, &result)
+		if err != nil {
+			recordErr(err)
+			continue
+		}
+		if modified {
+			for _, item := range result.Items {
+				repo := repoFromURL(item.RepositoryURL)
+				if repo == "" || item.Number < 1 {
+					continue
+				}
+				if item.PullRequest != nil {
+					key := fmt.Sprintf("%s#%d", repo, item.Number)
+					discoveredPRs[key] = true
+					recordErr(p.handleDiscoveredPR(ctx, repo, item.Number, !seeded))
+				} else if p.events["issues"] {
+					recordErr(p.handleIssue(ctx, repo, item, !seeded))
+				}
+			}
+		}
+		if !seeded {
+			recordErr(p.db.setPollState(ctx, "baseline", rawQuery, "1"))
+		}
+	}
+
+	tracked, err := p.db.listPollState(ctx, "pr")
+	if err != nil {
+		return err
+	}
+	for key, raw := range tracked {
+		var snap prSnapshot
+		if json.Unmarshal([]byte(raw), &snap) != nil || snap.Repo == "" || snap.Number < 1 {
+			continue
+		}
+		if discoveredPRs[key] {
+			// Already checked during discovery if newly added; still poll reviews/comments/checks below.
+		}
+		recordErr(p.pollTrackedPR(ctx, key, snap))
+	}
+	return firstErr
+}
+
+func (p *githubPoller) isSeeded(ctx context.Context, query string) (bool, error) {
+	val, ok, err := p.db.getPollState(ctx, "baseline", query)
+	return ok && val == "1", err
+}
+
+func (p *githubPoller) emit(ctx context.Context, repo, deliveryID string, ev event.Event, actorName string) error {
+	ev.Repo = repo
+	ev.Actor = event.Actor{Name: actorName, Self: p.api.Bot != "" && actorName == p.api.Bot}
+	return p.db.Append(ctx, "github", repo, deliveryID, []event.Event{ev})
+}
+
+func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSearchItem, baseline bool) error {
+	key := fmt.Sprintf("%s#%d", repo, item.Number)
+	labels := make([]string, len(item.Labels))
+	for i, l := range item.Labels {
+		labels[i] = l.Name
+	}
+	raw, exists, err := p.db.getPollState(ctx, "issue", key)
+	if err != nil {
+		return err
+	}
+	var prev issueSnapshot
+	if exists {
+		_ = json.Unmarshal([]byte(raw), &prev)
+	}
+
+	save := func() error {
+		b, err := json.Marshal(issueSnapshot{Labels: labels})
+		if err != nil {
+			return err
+		}
+		return p.db.setPollState(ctx, "issue", key, string(b))
+	}
+	if baseline {
+		return save()
+	}
+
+	ghIt := ghItem{
+		Number: item.Number,
+		Title:  item.Title,
+		Body:   item.Body,
+		URL:    item.URL,
+		User:   item.User,
+		Labels: item.Labels,
+	}
+	subject := fmt.Sprintf("github:%s#%d", repo, item.Number)
+
+	if !exists {
+		ev := event.New("github.issue.opened", subject, ghIt.issueFields())
+		if err := p.emit(ctx, repo, "poll:issue:opened:"+key, ev, item.User.Login); err != nil {
+			return err
+		}
+	}
+
+	var added []string
+	for _, label := range labels {
+		if !slices.Contains(prev.Labels, label) {
+			added = append(added, label)
+		}
+	}
+	if len(added) > 0 {
+		actors := p.labelActors(ctx, repo, item.Number)
+		for _, label := range added {
+			fields := ghIt.issueFields()
+			fields["label"] = label
+			actor := actors[label]
+			if actor == "" {
+				actor = item.User.Login
+			}
+			ev := event.New("github.issue.labeled", subject, fields)
+			if err := p.emit(ctx, repo, "poll:issue:labeled:"+key+":"+label, ev, actor); err != nil {
+				return err
+			}
+		}
+	}
+	return save()
+}
+
+func (p *githubPoller) labelActors(ctx context.Context, repo string, number int) map[string]string {
+	var events []ghIssueEvent
+	path := fmt.Sprintf("/repos/%s/issues/%d/events?per_page=100", repo, number)
+	if _, err := p.getConditional(ctx, path, &events); err != nil {
+		return nil
+	}
+	actors := map[string]string{}
+	for _, ev := range events {
+		if ev.Event == "labeled" && ev.Label.Name != "" && ev.Actor.Login != "" {
+			actors[ev.Label.Name] = ev.Actor.Login
+		}
+	}
+	return actors
+}
+
+func (p *githubPoller) handleDiscoveredPR(ctx context.Context, repo string, number int, baseline bool) error {
+	key := fmt.Sprintf("%s#%d", repo, number)
+	_, exists, err := p.db.getPollState(ctx, "pr", key)
+	if err != nil || exists {
+		return err
+	}
+	var pr ghPRDetail
+	if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), &pr); err != nil {
+		return err
+	}
+	snap := prSnapshot{
+		Repo:       repo,
+		Number:     number,
+		HeadSHA:    pr.Head.SHA,
+		HeadRef:    pr.Head.Ref,
+		Draft:      pr.Draft,
+		SeenChecks: map[string]bool{},
+	}
+	if baseline {
+		p.seedPRSubresources(ctx, &snap)
+	} else if p.events["pull_request"] && pr.State == "open" {
+		baseRepo := pr.Base.Repo
+		if baseRepo.Full == "" {
+			baseRepo.Full = repo
+		}
+		fields := pr.ghItem.prFields(baseRepo)
+		fields["base"] = pr.Base.Ref
+		subject := fmt.Sprintf("github:%s#%d", repo, number)
+		ev := event.New("github.pull_request.opened", subject, fields)
+		if err := p.emit(ctx, repo, "poll:pr:opened:"+key, ev, pr.User.Login); err != nil {
+			return err
+		}
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	return p.db.setPollState(ctx, "pr", key, string(b))
+}
+
+func (p *githubPoller) seedPRSubresources(ctx context.Context, snap *prSnapshot) {
+	if p.events["pull_request_review"] {
+		var reviews []ghReviewItem
+		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", snap.Repo, snap.Number), &reviews); err == nil {
+			for _, r := range reviews {
+				if r.ID > snap.LastReviewID {
+					snap.LastReviewID = r.ID
+				}
+			}
+		}
+	}
+	if p.events["issue_comment"] {
+		var comments []ghCommentItem
+		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", snap.Repo, snap.Number), &comments); err == nil {
+			for _, c := range comments {
+				if c.ID > snap.LastCommentID {
+					snap.LastCommentID = c.ID
+				}
+			}
+		}
+	}
+	if p.events["check_suite"] && snap.HeadSHA != "" {
+		var runs ghCheckRunsResponse
+		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/commits/%s/check-runs?per_page=100", snap.Repo, snap.HeadSHA), &runs); err == nil {
+			for _, r := range runs.CheckRuns {
+				if isFailedCheckConclusion(r.Conclusion) {
+					snap.SeenChecks["run:"+strconv.FormatInt(r.ID, 10)] = true
+				}
+			}
+		}
+		var st ghStatusResponse
+		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/commits/%s/status", snap.Repo, snap.HeadSHA), &st); err == nil {
+			for _, s := range st.Statuses {
+				if s.State == "failure" || s.State == "error" {
+					snap.SeenChecks["status:"+strconv.FormatInt(s.ID, 10)] = true
+				}
+			}
+		}
+	}
+}
+
+func isFailedCheckConclusion(conclusion string) bool {
+	switch conclusion {
+	case "failure", "timed_out", "startup_failure":
+		return true
+	}
+	return false
+}
+
+func (p *githubPoller) pollTrackedPR(ctx context.Context, key string, snap prSnapshot) error {
+	if snap.SeenChecks == nil {
+		snap.SeenChecks = map[string]bool{}
+	}
+	prPath := fmt.Sprintf("/repos/%s/pulls/%d", snap.Repo, snap.Number)
+	var pr ghPRDetail
+	modified, err := p.getConditional(ctx, prPath, &pr)
+	if err != nil {
+		return err
+	}
+	var baseRepo ghRepo
+	var prFields event.Data
+	if modified {
+		baseRepo = pr.Base.Repo
+		if baseRepo.Full == "" {
+			baseRepo.Full = snap.Repo
+		}
+		prFields = pr.ghItem.prFields(baseRepo)
+		prFields["base"] = pr.Base.Ref
+		subject := fmt.Sprintf("github:%s#%d", snap.Repo, snap.Number)
+
+		if pr.State == "closed" {
+			if p.events["pull_request"] {
+				kind := "github.pull_request.closed"
+				deliveryKind := "closed"
+				actor := pr.User.Login
+				if pr.Merged {
+					kind = "github.pull_request.merged"
+					deliveryKind = "merged"
+					if pr.MergedBy.Login != "" {
+						actor = pr.MergedBy.Login
+					}
+				}
+				ev := event.New(kind, subject, prFields)
+				if err := p.emit(ctx, snap.Repo, fmt.Sprintf("poll:pr:%s:%s:%s", deliveryKind, key, pr.Head.SHA), ev, actor); err != nil {
+					return err
+				}
+			}
+			return p.db.deletePollState(ctx, "pr", key)
+		}
+
+		if p.events["pull_request"] {
+			if snap.Draft && !pr.Draft {
+				ev := event.New("github.pull_request.ready", subject, prFields)
+				if err := p.emit(ctx, snap.Repo, fmt.Sprintf("poll:pr:ready:%s:%s", key, pr.Head.SHA), ev, pr.User.Login); err != nil {
+					return err
+				}
+			}
+			if snap.HeadSHA != "" && pr.Head.SHA != "" && pr.Head.SHA != snap.HeadSHA {
+				ev := event.New("github.pull_request.updated", subject, prFields)
+				if err := p.emit(ctx, snap.Repo, fmt.Sprintf("poll:pr:updated:%s:%s", key, pr.Head.SHA), ev, pr.User.Login); err != nil {
+					return err
+				}
+			}
+		}
+		snap.HeadSHA = pr.Head.SHA
+		snap.HeadRef = pr.Head.Ref
+		snap.Draft = pr.Draft
+	}
+
+	ensurePRFields := func() (event.Data, error) {
+		if prFields != nil {
+			return prFields, nil
+		}
+		var full ghPRDetail
+		if err := p.api.get(ctx, prPath, &full); err != nil {
+			return nil, err
+		}
+		b := full.Base.Repo
+		if b.Full == "" {
+			b.Full = snap.Repo
+		}
+		prFields = full.ghItem.prFields(b)
+		prFields["base"] = full.Base.Ref
+		return prFields, nil
+	}
+
+	if p.events["pull_request_review"] {
+		if err := p.pollPRReviews(ctx, &snap, ensurePRFields); err != nil {
+			return err
+		}
+	}
+	if p.events["issue_comment"] {
+		if err := p.pollPRComments(ctx, &snap, ensurePRFields); err != nil {
+			return err
+		}
+	}
+	if p.events["check_suite"] && snap.HeadSHA != "" {
+		if err := p.pollPRChecks(ctx, &snap); err != nil {
+			return err
+		}
+	}
+
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	return p.db.setPollState(ctx, "pr", key, string(b))
+}
+
+func copyData(src event.Data) event.Data {
+	dst := make(event.Data, len(src)+1)
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func (p *githubPoller) pollPRReviews(ctx context.Context, snap *prSnapshot, getPR func() (event.Data, error)) error {
+	path := fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", snap.Repo, snap.Number)
+	var reviews []ghReviewItem
+	modified, err := p.getConditional(ctx, path, &reviews)
+	if err != nil || !modified {
+		return err
+	}
+	subject := fmt.Sprintf("github:%s#%d", snap.Repo, snap.Number)
+	for _, r := range reviews {
+		if r.ID <= snap.LastReviewID || strings.EqualFold(r.State, "PENDING") {
+			continue
+		}
+		base, err := getPR()
+		if err != nil {
+			return err
+		}
+		d := ghDelivery{
+			Repository: ghRepo{Full: snap.Repo},
+			PR:         ghItem{Number: snap.Number},
+		}
+		d.Review.ID = r.ID
+		comments, err := p.api.reviewComments(ctx, d)
+		if err != nil {
+			return err
+		}
+		fields := copyData(base)
+		fields["review"] = event.Data{
+			"author":   r.User.Login,
+			"body":     r.Body,
+			"state":    strings.ToLower(r.State),
+			"comments": comments,
+		}
+		ev := event.New("github.pull_request.review", subject, fields)
+		id := fmt.Sprintf("poll:review:%s#%d:%d", snap.Repo, snap.Number, r.ID)
+		if err := p.emit(ctx, snap.Repo, id, ev, r.User.Login); err != nil {
+			return err
+		}
+		if r.ID > snap.LastReviewID {
+			snap.LastReviewID = r.ID
+		}
+	}
+	return nil
+}
+
+func (p *githubPoller) pollPRComments(ctx context.Context, snap *prSnapshot, getPR func() (event.Data, error)) error {
+	path := fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", snap.Repo, snap.Number)
+	var comments []ghCommentItem
+	modified, err := p.getConditional(ctx, path, &comments)
+	if err != nil || !modified {
+		return err
+	}
+	subject := fmt.Sprintf("github:%s#%d", snap.Repo, snap.Number)
+	for _, c := range comments {
+		if c.ID <= snap.LastCommentID {
+			continue
+		}
+		base, err := getPR()
+		if err != nil {
+			return err
+		}
+		fields := copyData(base)
+		fields["comment"] = event.Data{"author": c.User.Login, "body": c.Body}
+		ev := event.New("github.pull_request.comment", subject, fields)
+		id := fmt.Sprintf("poll:comment:%s#%d:%d", snap.Repo, snap.Number, c.ID)
+		if err := p.emit(ctx, snap.Repo, id, ev, c.User.Login); err != nil {
+			return err
+		}
+		if c.ID > snap.LastCommentID {
+			snap.LastCommentID = c.ID
+		}
+	}
+	return nil
+}
+
+func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error {
+	subject := "github:" + snap.Repo + "@" + snap.HeadSHA
+
+	var runs ghCheckRunsResponse
+	runsPath := fmt.Sprintf("/repos/%s/commits/%s/check-runs?per_page=100", snap.Repo, snap.HeadSHA)
+	if modified, err := p.getConditional(ctx, runsPath, &runs); err != nil {
+		return err
+	} else if modified {
+		for _, r := range runs.CheckRuns {
+			if r.Status != "completed" || !isFailedCheckConclusion(r.Conclusion) {
+				continue
+			}
+			checkKey := "run:" + strconv.FormatInt(r.ID, 10)
+			if snap.SeenChecks[checkKey] {
+				continue
+			}
+			fields := event.Data{
+				"name":   r.Name,
+				"branch": snap.HeadRef,
+				"sha":    snap.HeadSHA,
+				"pr":     snap.Number,
+			}
+			actor := r.App.Slug
+			if actor != "" && !strings.HasSuffix(actor, "[bot]") {
+				actor += "[bot]"
+			}
+			ev := event.New("github.check.failed", subject, fields)
+			id := fmt.Sprintf("poll:checkrun:%s#%d:%s:%d", snap.Repo, snap.Number, snap.HeadSHA, r.ID)
+			if err := p.emit(ctx, snap.Repo, id, ev, actor); err != nil {
+				return err
+			}
+			snap.SeenChecks[checkKey] = true
+		}
+	}
+
+	var st ghStatusResponse
+	statusPath := fmt.Sprintf("/repos/%s/commits/%s/status", snap.Repo, snap.HeadSHA)
+	if modified, err := p.getConditional(ctx, statusPath, &st); err != nil {
+		return err
+	} else if modified {
+		for _, s := range st.Statuses {
+			if s.State != "failure" && s.State != "error" {
+				continue
+			}
+			checkKey := "status:" + strconv.FormatInt(s.ID, 10)
+			if snap.SeenChecks[checkKey] {
+				continue
+			}
+			fields := event.Data{
+				"name":   s.Context,
+				"branch": snap.HeadRef,
+				"sha":    snap.HeadSHA,
+				"pr":     snap.Number,
+			}
+			ev := event.New("github.check.failed", subject, fields)
+			id := fmt.Sprintf("poll:status:%s#%d:%s:%d", snap.Repo, snap.Number, snap.HeadSHA, s.ID)
+			if err := p.emit(ctx, snap.Repo, id, ev, s.Creator.Login); err != nil {
+				return err
+			}
+			snap.SeenChecks[checkKey] = true
+		}
+	}
+	return nil
+}

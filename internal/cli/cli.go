@@ -28,8 +28,9 @@ const usage = `wireway — run commands when events happen
   wireway subs [rm ID]                               wireway status
   wireway events [--on TYPE] [--follow]              wireway events replay|schema ID_OR_TYPE
   wireway daemon [install|uninstall]
-  wireway serve [--listen ADDR] [--public-url URL] [--db PATH] [--token TOKEN] [--no-auth]
-  wireway serve credentials [--db PATH]
+  wireway serve [--config PATH] [--listen ADDR] [--public-url URL] [--db PATH]
+                [--token TOKEN] [--no-auth] [--poll-github QUERY]
+  wireway serve credentials [--config PATH] [--db PATH]
   wireway login [--server URL] [--token TOKEN]
   wireway connect github|linear
   wireway hook create NAME                           wireway hook github OWNER/REPO
@@ -90,17 +91,24 @@ func (o options) daemon(args []string) int {
 }
 
 func (o options) serve(args []string) int {
-	envOr := func(flag, env string) string {
+	fileCfg, err := serve.LoadConfig(o.get("config"), o.has("config"))
+	if err != nil {
+		return o.fail(1, err)
+	}
+	pick := func(flag, env, fromFile string) string {
 		if v := o.get(flag); v != "" {
 			return v
 		}
-		return os.Getenv(env)
+		if v := os.Getenv(env); v != "" {
+			return v
+		}
+		return fromFile
 	}
-	noAuth := o.has("no-auth") || os.Getenv("WIREWAY_NO_AUTH") == "1" || strings.EqualFold(os.Getenv("WIREWAY_NO_AUTH"), "true")
+	noAuth := fileCfg.NoAuth || o.has("no-auth") || os.Getenv("WIREWAY_NO_AUTH") == "1" || strings.EqualFold(os.Getenv("WIREWAY_NO_AUTH"), "true")
 	if len(args) == 1 && args[0] == "credentials" {
 		creds, err := serve.ReadCredentials(context.Background(), serve.Options{
-			DBPath:       envOr("db", "WIREWAY_DB"),
-			Token:        envOr("token", "WIREWAY_TOKEN"),
+			DBPath:       pick("db", "WIREWAY_DB", fileCfg.DB),
+			Token:        pick("token", "WIREWAY_TOKEN", ""),
 			NoAuth:       noAuth,
 			GitHubSecret: os.Getenv("GITHUB_WEBHOOK_SECRET"),
 			LinearSecret: os.Getenv("LINEAR_WEBHOOK_SECRET"),
@@ -127,19 +135,40 @@ func (o options) serve(args []string) int {
 	if len(args) > 0 {
 		return o.fail(64, usage)
 	}
+	var pollInterval time.Duration
+	if fileCfg.GitHub.Interval != "" {
+		d, err := time.ParseDuration(fileCfg.GitHub.Interval)
+		if err != nil || d <= 0 {
+			return o.fail(1, "invalid github.interval in serve config")
+		}
+		pollInterval = d
+	}
+	queries := fileCfg.GitHub.Queries
+	if flagQueries := o.flags["poll-github"]; len(flagQueries) > 0 {
+		queries = flagQueries
+	}
+	mode := fileCfg.GitHub.Mode
+	if len(o.flags["poll-github"]) > 0 && mode == "" {
+		mode = "poll"
+	}
 	ghToken, ghSource := resolveGitHubToken()
 	opts := serve.Options{
-		Listen:            envOr("listen", "WIREWAY_LISTEN"),
-		PublicURL:         envOr("public-url", "WIREWAY_PUBLIC_URL"),
-		DBPath:            envOr("db", "WIREWAY_DB"),
-		Token:             envOr("token", "WIREWAY_TOKEN"),
-		NoAuth:            noAuth,
-		GitHubSecret:      os.Getenv("GITHUB_WEBHOOK_SECRET"),
-		GitHubToken:       ghToken,
-		GitHubTokenSource: ghSource,
-		GitHubBot:         os.Getenv("GITHUB_BOT"),
-		LinearSecret:      os.Getenv("LINEAR_WEBHOOK_SECRET"),
-		LinearApp:         os.Getenv("LINEAR_APP_ID"),
+		Listen:             pick("listen", "WIREWAY_LISTEN", fileCfg.Listen),
+		PublicURL:          pick("public-url", "WIREWAY_PUBLIC_URL", fileCfg.PublicURL),
+		DBPath:             pick("db", "WIREWAY_DB", fileCfg.DB),
+		Token:              pick("token", "WIREWAY_TOKEN", ""),
+		NoAuth:             noAuth,
+		GitHubMode:         mode,
+		GitHubEvents:       fileCfg.GitHub.Events,
+		GitHubQueries:      queries,
+		GitHubPollInterval: pollInterval,
+		GitHubSecret:       os.Getenv("GITHUB_WEBHOOK_SECRET"),
+		GitHubToken:        ghToken,
+		GitHubTokenSource:  ghSource,
+		GitHubBot:          pick("", "GITHUB_BOT", fileCfg.GitHub.Bot),
+		GitHubBase:         fileCfg.GitHub.APIURL,
+		LinearSecret:       os.Getenv("LINEAR_WEBHOOK_SECRET"),
+		LinearApp:          pick("", "LINEAR_APP_ID", fileCfg.Linear.AppID),
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

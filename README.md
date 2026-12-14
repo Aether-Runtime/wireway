@@ -115,6 +115,27 @@ wireway hook github owner/repo
 
 For localhost or Tailscale setups where the network handles access control, pass `--no-auth` to `wireway serve` (only allowed on loopback or Tailscale listen addresses, and refused when `--public-url` is set) and run `wireway login --server http://127.0.0.1:8090` (or set `server` directly in `config.toml` with no token).
 
+**Without tunnels or repo admin (outbound GitHub polling):**
+
+Put a `serve.toml` in `~/.config/wireway/serve.toml` (or pass `--config`) using GitHub's native search qualifiers and event names. Flip `mode = "poll"` ↔ `"webhook"` to switch delivery without touching any trigger or recipe:
+
+```toml
+listen = "127.0.0.1:8090"
+no_auth = true
+
+[github]
+mode = "poll"                              # "poll" or "webhook"
+# api_url = "https://github.corp.com/api/v3"  # optional GitHub Enterprise Server
+interval = "30s"
+events = ["issues", "pull_request", "pull_request_review", "issue_comment", "check_suite"]
+queries = [
+  "repo:owner/name is:pr author:@me",
+  "repo:owner/name is:issue label:agent",
+]
+```
+
+Polling uses `GITHUB_TOKEN` or `gh auth token` with conditional `ETag` requests (`304 Not Modified`), baselines existing items on first start, and checks both Check Runs and Commit Statuses.
+
 ```toml
 shell = "/bin/sh"
 path = "/usr/local/bin:/usr/bin:/bin"
@@ -126,6 +147,11 @@ server = "https://hooks.example.com"
 [identities]
 github = "your-handle"
 linear = "you@example.com"
+
+# Optional: host-level ignore rules using the same `on` + `match` syntax as triggers.
+[[ignore]]
+on = ["github.issue.*", "github.pull_request.*"]
+match = { "actor.name" = { glob = '*\[bot\]' } }
 ```
 
 Create generic webhooks on the same server:

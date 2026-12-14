@@ -28,3 +28,10 @@ CREATE TABLE IF NOT EXISTS deliveries (
     received INTEGER NOT NULL,
     PRIMARY KEY(source, scope, id)
 );
+
+CREATE TABLE IF NOT EXISTS poll_state (
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    val TEXT NOT NULL,
+    PRIMARY KEY(kind, key)
+);

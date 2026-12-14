@@ -83,7 +83,7 @@ var allowedFlags = map[string][]string{
 	"check":    {"static"},
 	"token":    {"repo"},
 	"login":    {"server", "token"},
-	"serve":    {"listen", "public-url", "db", "token", "no-auth"},
+	"serve":    {"config", "listen", "public-url", "db", "token", "no-auth", "poll-github"},
 }
 
 func (o options) validateFlags(command string) error {

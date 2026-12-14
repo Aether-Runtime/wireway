@@ -300,3 +300,39 @@ func (s *store) HookName(ctx context.Context, id, secret string) (string, bool) 
 	}
 	return name, subtle.ConstantTimeCompare([]byte(hash), []byte(hashSecret(secret))) == 1
 }
+
+func (s *store) getPollState(ctx context.Context, kind, key string) (string, bool, error) {
+	var val string
+	err := s.sql.QueryRowContext(ctx, `SELECT val FROM poll_state WHERE kind=? AND key=?`, kind, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return val, err == nil, err
+}
+
+func (s *store) setPollState(ctx context.Context, kind, key, val string) error {
+	_, err := s.sql.ExecContext(ctx, `INSERT OR REPLACE INTO poll_state(kind, key, val) VALUES(?, ?, ?)`, kind, key, val)
+	return err
+}
+
+func (s *store) deletePollState(ctx context.Context, kind, key string) error {
+	_, err := s.sql.ExecContext(ctx, `DELETE FROM poll_state WHERE kind=? AND key=?`, kind, key)
+	return err
+}
+
+func (s *store) listPollState(ctx context.Context, kind string) (map[string]string, error) {
+	rows, err := s.sql.QueryContext(ctx, `SELECT key, val FROM poll_state WHERE kind=?`, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}

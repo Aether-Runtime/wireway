@@ -34,20 +34,24 @@ var githubEvents = []string{
 }
 
 type Options struct {
-	Listen            string
-	PublicURL         string
-	DBPath            string
-	Token             string
-	NoAuth            bool
-	GitHubSecret      string
-	GitHubToken       string
-	GitHubTokenSource string
-	GitHubBot         string
-	GitHubBase        string
-	GitHubClient      *http.Client
-	LinearSecret      string
-	LinearApp         string
-	Out               io.Writer
+	Listen             string
+	PublicURL          string
+	DBPath             string
+	Token              string
+	NoAuth             bool
+	GitHubMode         string
+	GitHubEvents       []string
+	GitHubQueries      []string
+	GitHubPollInterval time.Duration
+	GitHubSecret       string
+	GitHubToken        string
+	GitHubTokenSource  string
+	GitHubBot          string
+	GitHubBase         string
+	GitHubClient       *http.Client
+	LinearSecret       string
+	LinearApp          string
+	Out                io.Writer
 }
 
 var (
@@ -158,14 +162,37 @@ type Server struct {
 	token        string
 	noAuth       bool
 	generated    bool
+	githubMode   string
+	githubEvents []string
 	github       githubAPI
 	githubSecret string
+	poller       *githubPoller
 	linearSecret string
 	linearApp    string
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
 	if err := validateListen(opts); err != nil {
+		return nil, err
+	}
+	mode := opts.GitHubMode
+	if mode == "" {
+		if len(opts.GitHubQueries) > 0 {
+			mode = "poll"
+		} else {
+			mode = "webhook"
+		}
+	}
+	events := opts.GitHubEvents
+	if len(events) == 0 {
+		events = githubEvents
+	}
+	interval := opts.GitHubPollInterval
+	if interval == 0 {
+		interval = 30 * time.Second
+	}
+	ghBase := normalizeGitHubAPIURL(opts.GitHubBase)
+	if err := validateGitHubConfig(mode, events, interval, opts.GitHubQueries, opts.GitHubToken != "" || opts.GitHubClient != nil); err != nil {
 		return nil, err
 	}
 	dbPath := opts.DBPath
@@ -199,17 +226,32 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		st.Close()
 		return nil, err
 	}
+	ghAPI := githubAPI{Token: opts.GitHubToken, Bot: opts.GitHubBot, Base: ghBase, Client: opts.GitHubClient}
+	var poller *githubPoller
+	if mode == "poll" {
+		poller = newGitHubPoller(st, ghAPI, opts.GitHubQueries, events, interval)
+	}
 	return &Server{
 		db:           st,
 		publicURL:    strings.TrimRight(opts.PublicURL, "/"),
 		token:        token,
 		noAuth:       opts.NoAuth,
 		generated:    tokNew || ghNew || linNew,
-		github:       githubAPI{Token: opts.GitHubToken, Bot: opts.GitHubBot, Base: opts.GitHubBase, Client: opts.GitHubClient},
+		githubMode:   mode,
+		githubEvents: events,
+		github:       ghAPI,
 		githubSecret: ghSecret,
+		poller:       poller,
 		linearSecret: linSecret,
 		linearApp:    opts.LinearApp,
 	}, nil
+}
+
+func (s *Server) PollOnce(ctx context.Context) error {
+	if s.poller == nil {
+		return nil
+	}
+	return s.poller.pollOnce(ctx)
 }
 
 func (s *Server) Close() error { return s.db.Close() }
@@ -227,6 +269,9 @@ func Serve(ctx context.Context, opts Options) error {
 	}
 	defer srv.Close()
 	go srv.db.Maintain(ctx)
+	if srv.poller != nil {
+		go srv.poller.run(ctx)
+	}
 
 	addr := opts.Listen
 	if addr == "" {
@@ -286,7 +331,9 @@ func (s *Server) writeBanner(out io.Writer, listenAddr, displayURL, ghSource, gh
 	} else {
 		fmt.Fprintf(out, "connect host: wireway login --server %s --token <token>\n", displayURL)
 	}
-	if showSecrets {
+	if s.githubMode == "poll" && s.poller != nil {
+		fmt.Fprintf(out, "github mode: poll (interval=%s, queries=%d)\n", s.poller.interval, len(s.poller.queries))
+	} else if showSecrets {
 		fmt.Fprintf(out, "github webhook: %s/webhooks/github (secret: %s)\n", displayURL, s.githubSecret)
 	} else {
 		fmt.Fprintf(out, "github webhook: %s/webhooks/github\n", displayURL)
@@ -385,7 +432,7 @@ func (s *Server) githubWebhookInfo(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{
 		"url":    s.baseURL(r) + "/webhooks/github",
 		"secret": s.githubSecret,
-		"events": githubEvents,
+		"events": s.githubEvents,
 	})
 }
 
