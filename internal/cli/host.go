@@ -63,10 +63,11 @@ func prepareHost() error {
 	}
 	cfg.Path = os.Getenv("PATH")
 	if cfg.Server == "" {
-		if tok, _ := serve.ResolveGitHubToken(); tok != "" {
+		fileCfg, _ := serve.LoadConfig("", false)
+		if tok, _ := serve.ResolveGitHubTokenFor(fileCfg.GitHub.APIURL); tok != "" {
 			cfg.Server = "local"
 			if cfg.Identities["github"] == "" {
-				if login := serve.ResolveGitHubLogin(); login != "" {
+				if login := serve.ResolveGitHubLoginFor(fileCfg.GitHub.APIURL); login != "" {
 					cfg.Identities["github"] = login
 				}
 			}

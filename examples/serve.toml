@@ -1,0 +1,7 @@
+[github]
+# api_url = "https://github.corp.com/api/v3"  # optional GitHub Enterprise Server
+interval = "30s"
+queries = [
+  "repo:acme/web is:pr author:@me",
+  "repo:acme/web is:issue label:agent",
+]

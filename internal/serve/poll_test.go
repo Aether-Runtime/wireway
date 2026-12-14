@@ -7,11 +7,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"wireway/event"
+	"wireway/internal/trigger"
 )
 
 func TestGitHubPollerLifecycleAndETag(t *testing.T) {
@@ -433,5 +435,109 @@ func TestGitHubNotificationsAndRateBudget(t *testing.T) {
 	msgs, _ := srv.db.Read(ctx, 0)
 	if len(msgs) != 2 {
 		t.Fatalf("expected 2 events (opened + labeled) from notification, got %d", len(msgs))
+	}
+}
+
+func TestGHHostnameAndTokenResolution(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GITHUB_API_URL", "")
+	t.Setenv("GH_HOST", "")
+
+	cases := map[string]string{
+		"":                                    "",
+		"https://api.github.com":              "",
+		"https://github.com/api/v3":           "",
+		"http://127.0.0.1:9999":               "",
+		"https://github.corp.com/api/v3":      "github.corp.com",
+		"https://ghe.example.org:8443/api/v3": "ghe.example.org",
+	}
+	for input, want := range cases {
+		if got := ghHostname(input); got != want {
+			t.Errorf("ghHostname(%q) = %q, want %q", input, got, want)
+		}
+	}
+
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "gh")
+	script := `#!/bin/sh
+if [ "$1 $2 $3 $4" = "auth token --hostname github.corp.com" ]; then
+  echo ghe_token_123
+  exit 0
+fi
+if [ "$1 $2" = "auth token" ] && [ "$#" -eq 2 ]; then
+  echo dotcom_token_456
+  exit 0
+fi
+if [ "$1 $2 $3 $4" = "api --hostname github.corp.com user" ]; then
+  echo corp-alice
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(stub, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	tok, src := ResolveGitHubTokenFor("https://github.corp.com/api/v3")
+	if tok != "ghe_token_123" || src != "gh auth token --hostname github.corp.com" {
+		t.Fatalf("got (%q, %q), want GHE token", tok, src)
+	}
+	if login := ResolveGitHubLoginFor("https://github.corp.com/api/v3"); login != "corp-alice" {
+		t.Fatalf("got login %q, want corp-alice", login)
+	}
+	tok, src = ResolveGitHubTokenFor("")
+	if tok != "dotcom_token_456" || src != "gh auth token" {
+		t.Fatalf("got (%q, %q), want dotcom token", tok, src)
+	}
+}
+
+func TestCheckPollCoverage(t *testing.T) {
+	specs := []trigger.Trigger{
+		{
+			Name:  "implement-github",
+			On:    []string{"github.issue.labeled"},
+			Match: map[string]any{"repo": "acme/web", "label": "agent"},
+		},
+		{
+			Name:  "follow-up",
+			On:    []string{"github.check.failed", "github.pull_request.review"},
+			Match: map[string]any{"repo": "acme/web"},
+		},
+	}
+	files := map[string]string{
+		"implement-github": "implement-github.toml",
+		"follow-up":        "implement-github.toml",
+	}
+
+	// Default queries miss unassigned issue label trigger, but cover PRs via `is:pr author:@me`.
+	probs := checkPollCoverage(specs, files, DefaultLocalQueries)
+	if len(probs) != 1 || probs[0].Level != "warning" || !strings.Contains(probs[0].Message, "implement-github watches acme/web label:agent") {
+		t.Fatalf("unexpected warnings for default queries: %+v", probs)
+	}
+
+	// Only an issue query covers implement-github, but warns about PR trigger.
+	probs = checkPollCoverage(specs, files, []string{"repo:acme/web is:issue label:agent"})
+	if len(probs) != 1 || probs[0].Level != "warning" || !strings.Contains(probs[0].Message, "follow-up watches PRs on acme/web") {
+		t.Fatalf("unexpected warnings for issue-only query: %+v", probs)
+	}
+
+	// Both queries -> zero warnings.
+	probs = checkPollCoverage(specs, files, []string{
+		"repo:acme/web is:pr author:@me",
+		"repo:acme/web is:issue label:agent",
+	})
+	if len(probs) != 0 {
+		t.Fatalf("expected zero warnings, got %+v", probs)
+	}
+
+	// Quoted label and org scope both work.
+	spaced := []trigger.Trigger{{
+		Name:  "triage",
+		On:    []string{"github.issue.labeled"},
+		Match: map[string]any{"repo": "acme/web", "label": "needs agent"},
+	}}
+	if probs := checkPollCoverage(spaced, files, []string{`org:acme is:issue label:"needs agent"`}); len(probs) != 0 {
+		t.Fatalf("expected quoted org query to cover trigger, got %+v", probs)
 	}
 }

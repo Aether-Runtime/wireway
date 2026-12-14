@@ -105,7 +105,20 @@ queries = ["repo:acme/web is:issue label:agent"]
 "pr view") echo 2025-01-01T00:00:00Z ;;
 esac""",
     )
-    cli("check")
+    out = cli("check")
+    assert "watches PRs on acme/web, but no poll query covers PRs for it" in out, out
+    (config / "serve.toml").write_text(
+        f'''[github]
+api_url = "http://127.0.0.1:{gh_port}"
+interval = "150ms"
+queries = [
+  "repo:acme/web is:pr author:@me",
+  "repo:acme/web is:issue label:agent",
+]
+'''
+    )
+    out = cli("check")
+    assert "no poll query covers" not in out, out
     (config / "reviewers").write_text("# trusted teammates\nalice\nbob\n")
     wt = home / "wt/web/rev-check"
     git("worktree", "add", "-b", "rev-check", wt, "origin/main", cwd=checkout)

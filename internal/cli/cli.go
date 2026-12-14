@@ -150,7 +150,7 @@ func (o options) serve(args []string) int {
 	if len(o.flags["poll-github"]) > 0 && mode == "" {
 		mode = "poll"
 	}
-	ghToken, ghSource := serve.ResolveGitHubToken()
+	ghToken, ghSource := serve.ResolveGitHubTokenFor(fileCfg.GitHub.APIURL)
 	opts := serve.Options{
 		Listen:             pick("listen", "WIREWAY_LISTEN", fileCfg.Listen),
 		PublicURL:          pick("public-url", "WIREWAY_PUBLIC_URL", fileCfg.PublicURL),

@@ -12,6 +12,7 @@ import (
 
 	"wireway/internal/check"
 	"wireway/internal/daemon"
+	"wireway/internal/serve"
 	"wireway/internal/trigger"
 )
 
@@ -124,10 +125,15 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 		case err != nil:
 			return append(problems, trigger.Problem{File: check.Socket(), Line: 1, Level: "error", Message: err.Error()})
 		case installed != nil:
-			return append(problems, installed...)
+			problems = append(problems, installed...)
+			if cfg.Server == "local" {
+				problems = append(problems, localPollProblems(paths)...)
+			}
+			return problems
 		}
 	}
 	seen := map[string]string{}
+	var allSpecs []trigger.Trigger
 	for _, path := range triggerFiles(paths) {
 		specs, issues := trigger.ReadAll(path)
 		problems = append(problems, issues...)
@@ -142,12 +148,32 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 			if static || len(issues) > 0 {
 				continue
 			}
+			allSpecs = append(allSpecs, spec)
 			for _, msg := range cfg.Check(spec, secrets) {
 				problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
 			}
 		}
 	}
+	if !static && cfg.Server == "local" {
+		problems = append(problems, serve.CheckLocalPollCoverage(allSpecs, seen)...)
+	}
 	return problems
+}
+
+func localPollProblems(paths []string) []trigger.Problem {
+	fileByTrigger := map[string]string{}
+	var specs []trigger.Trigger
+	for _, path := range triggerFiles(paths) {
+		loaded, issues := trigger.ReadAll(path)
+		if len(issues) > 0 {
+			continue
+		}
+		for _, spec := range loaded {
+			fileByTrigger[spec.Name] = path
+			specs = append(specs, spec)
+		}
+	}
+	return serve.CheckLocalPollCoverage(specs, fileByTrigger)
 }
 
 func (o options) check(paths []string, static bool) int {
