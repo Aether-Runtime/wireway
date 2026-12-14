@@ -71,11 +71,19 @@ func (p Problem) String() string {
 }
 
 func Read(path string) (Trigger, []Problem) {
+	specs, problems := ReadAll(path)
+	if len(specs) == 0 {
+		return Trigger{Name: triggerName(path)}, problems
+	}
+	return specs[0], problems
+}
+
+func ReadAll(path string) ([]Trigger, []Problem) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Trigger{Name: triggerName(path)}, []Problem{{path, 1, "error", err.Error()}}
+		return []Trigger{{Name: triggerName(path)}}, []Problem{{path, 1, "error", err.Error()}}
 	}
-	return Parse(path, data)
+	return ParseAll(path, data)
 }
 
 func triggerName(path string) string {
@@ -83,6 +91,25 @@ func triggerName(path string) string {
 }
 
 func Parse(path string, data []byte) (Trigger, []Problem) {
+	specs, problems := ParseAll(path, data)
+	if len(specs) == 0 {
+		return Trigger{Name: triggerName(path)}, problems
+	}
+	return specs[0], problems
+}
+
+func ParseAll(path string, data []byte) ([]Trigger, []Problem) {
+	var fields map[string]any
+	if err := toml.Unmarshal(data, &fields); err != nil {
+		return []Trigger{{Name: triggerName(path)}}, decodeProblems(path, err)
+	}
+	if _, isMulti := fields["trigger"]; isMulti {
+		return parseMulti(path, data, fields)
+	}
+	return parseSingle(path, data, fields)
+}
+
+func parseSingle(path string, data []byte, fields map[string]any) ([]Trigger, []Problem) {
 	spec := Trigger{Name: triggerName(path)}
 	var document struct {
 		Trigger
@@ -90,18 +117,80 @@ func Parse(path string, data []byte) (Trigger, []Problem) {
 	}
 	decoder := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
 	if err := decoder.Decode(&document); err != nil {
-		return spec, decodeProblems(path, err)
-	}
-	var fields map[string]any
-	if err := toml.Unmarshal(data, &fields); err != nil {
-		return spec, decodeProblems(path, err)
+		return []Trigger{spec}, decodeProblems(path, err)
 	}
 	spec = document.Trigger
 	spec.Name = triggerName(path)
 	spec.On = eventPatterns(document.Patterns)
-	validator := validator{path: path, lines: strings.Split(string(data), "\n")}
-	validator.validate(spec, fields)
-	return spec, validator.problems
+	v := validator{path: path, lines: strings.Split(string(data), "\n")}
+	v.validate(spec, fields)
+	return []Trigger{spec}, v.problems
+}
+
+func parseMulti(path string, data []byte, fields map[string]any) ([]Trigger, []Problem) {
+	var document struct {
+		Triggers []struct {
+			Name string `toml:"name"`
+			Trigger
+			Patterns any `toml:"on"`
+		} `toml:"trigger"`
+	}
+	decoder := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
+	if err := decoder.Decode(&document); err != nil {
+		return []Trigger{{Name: triggerName(path)}}, decodeProblems(path, err)
+	}
+	if len(document.Triggers) == 0 {
+		return []Trigger{{Name: triggerName(path)}}, []Problem{{path, 1, "error", "empty trigger list"}}
+	}
+	lines := strings.Split(string(data), "\n")
+	blockStarts := triggerBlockStarts(lines)
+	rawItems, _ := fields["trigger"].([]any)
+	var specs []Trigger
+	var problems []Problem
+	seen := map[string]bool{}
+	for i, item := range document.Triggers {
+		spec := item.Trigger
+		spec.Name = item.Name
+		spec.On = eventPatterns(item.Patterns)
+		var itemFields map[string]any
+		if i < len(rawItems) {
+			itemFields, _ = rawItems[i].(map[string]any)
+		}
+		startLine := 0
+		if i < len(blockStarts) {
+			startLine = blockStarts[i]
+		}
+		v := validator{path: path, lines: lines, startLine: startLine, multi: true}
+		v.validate(spec, itemFields)
+		if spec.Name != "" {
+			if seen[spec.Name] {
+				v.report("name", "duplicate trigger name "+spec.Name)
+			}
+			seen[spec.Name] = true
+		}
+		specs = append(specs, spec)
+		problems = append(problems, v.problems...)
+	}
+	return specs, problems
+}
+
+func isTriggerHeader(line string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "[[trigger]]")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimSpace(rest)
+	return rest == "" || strings.HasPrefix(rest, "#")
+}
+
+func triggerBlockStarts(lines []string) []int {
+	var starts []int
+	for i, line := range lines {
+		if isTriggerHeader(line) {
+			starts = append(starts, i)
+		}
+	}
+	return starts
 }
 
 func eventPatterns(value any) []string {

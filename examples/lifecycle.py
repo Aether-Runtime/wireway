@@ -9,9 +9,6 @@ script(
 set -eu
 case "$1 $2" in
  "pr create") touch "$HOME/open" ;;
- "pr list") if [ -f "$HOME/open" ]; then echo 130; fi ;;
- "pr view") echo 2025-01-01T00:00:00Z ;;
- "repo view") echo acme/web ;;
  *) exit 2 ;;
 esac""",
 )
@@ -39,7 +36,7 @@ if [ "$WIREWAY_THREAD_TURN" = 2 ]; then exit 3; fi
 )
 
 
-def deliver(kind, action, number=130, actor="alex", head_sha="", **extra):
+def deliver(kind, action, number=130, actor="alex", head_sha="", branch="ww-7", **extra):
     data = dict(
         action=action,
         installation={"id": 42},
@@ -48,13 +45,13 @@ def deliver(kind, action, number=130, actor="alex", head_sha="", **extra):
         pull_request={
             "number": number,
             "merged": True,
-            "head": {"ref": "issue-7", "sha": head_sha, "repo": {"id": 1}},
+            "head": {"ref": branch, "sha": head_sha, "repo": {"id": 1}},
         },
         issue={"number": 7, "title": "Fix retries", "labels": [{"name": "agent"}]},
         label={"name": "agent"},
         check_suite={
             "conclusion": "failure",
-            "head_branch": "issue-7",
+            "head_branch": branch,
             "head_sha": "abc",
             "pull_requests": [{"number": number}],
         },
@@ -92,31 +89,21 @@ start()
 deliver("issues", "labeled")
 first = finished(1)[0]
 assert first["status"] == "done", (first, output(first, "stderr"))
-directory = home / "wt/web/issue-7"
+directory = home / "wt/web/ww-7"
 assert directory.exists() and (home / "open").exists()
-listen = subs()
-assert len(listen) == 4 and {s["type"] for s in listen} == {review, ci, merge, closed}
-for s in listen:
-    assert s["thread"] == first["thread"] and s["dir"] == str(directory)
-    assert s["pr"] == 130 and s["match"] == {"repo": "acme/web"}
-    assert s["time"] == "3h"
-    if s["type"] in [review, ci]:
-        assert set(s["until"]) == {closed, merge}
-    else:
-        assert s["once"] and len(s["until"]) == 1
-        assert s["command"][1:] == ["{dir}", "{head.sha}"]
-deliver("pull_request", "closed", number=131)
+assert not subs()
+deliver("pull_request", "closed", number=131, branch="other-branch")
 deliver("check_suite", "completed", actor="app[bot]")
 wait(lambda: len(external()) == 3)
-assert len(jobs()) == 1 and len(subs()) == 4
+assert len(jobs()) == 1 and not subs()
 deliver_while_daemon_paused()
 second = finished(2)[1]
-assert second["exit_code"] == 3 and len(subs()) == 4, (second, output(second, "stderr"))
+assert second["exit_code"] == 3 and not subs(), (second, output(second, "stderr"))
 stop(True)
 deliver("pull_request_review", "submitted")
 start()
 third = finished(3)[2]
-assert third["status"] == "done" and len(subs()) == 4, (third, output(third, "stderr"))
+assert third["status"] == "done" and not subs(), (third, output(third, "stderr"))
 session = first["thread"]
 history = (home / "turns").read_text().splitlines()
 assert history == [
@@ -124,24 +111,25 @@ assert history == [
     f"--resume {session} 2",
     f"--resume {session} 3",
 ], history
-assert git("show", "issue-7:changes", cwd=remote) == "1\n2\n3"
+assert git("show", "ww-7:changes", cwd=remote) == "1\n2\n3"
 assert len(external()[-1]["data"]["review"]["comments"]) == 10
-pr_head = git("rev-parse", "issue-7", cwd=remote)
+pr_head = git("rev-parse", "ww-7", cwd=remote)
 assert git("rev-parse", "HEAD", cwd=directory) == pr_head
 assert git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=directory) == "origin/main"
-git("merge", "--squash", "issue-7", cwd=checkout)
+git("merge", "--squash", "ww-7", cwd=checkout)
 git("commit", "-m", "Squash issue 7", cwd=checkout)
 git("push", "origin", "main", cwd=checkout)
 assert git("rev-parse", "origin/main", cwd=checkout) != pr_head
-assert git("diff", "--exit-code", "origin/main", "issue-7", cwd=checkout) == ""
+assert git("diff", "--exit-code", "origin/main", "ww-7", cwd=checkout) == ""
 
 deliver("pull_request", "closed", head_sha=pr_head)
 last = finished(4)[3]
 assert last["status"] == "done", (last, output(last, "stderr"))
+assert last["thread"] == session and last["dir"] == str(directory), last
 assert not subs() and len(jobs()) == 4
 assert not directory.exists() and list(
-    (home / ".local/share/wireway/trash").glob("issue-7-*/changes")
+    (home / ".local/share/wireway/trash").glob("ww-7-*/changes")
 ), (last, output(last), output(last, "stderr"))
-assert git("rev-parse", "issue-7", cwd=checkout) == git(
-    "rev-parse", "issue-7", cwd=remote
+assert git("rev-parse", "ww-7", cwd=checkout) == git(
+    "rev-parse", "ww-7", cwd=remote
 )

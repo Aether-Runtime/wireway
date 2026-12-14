@@ -9,8 +9,8 @@ import (
 
 func TestForkAndSelf(t *testing.T) {
 	a := API{Bot: "app[bot]"}
-	_, out, err := a.Normalize(context.Background(), "pull_request", []byte(`{"action":"opened","repository":{"full_name":"acme/web","id":1},"installation":{"id":42},"sender":{"login":"app[bot]"},"pull_request":{"number":5,"head":{"repo":{"id":2,"full_name":"fork/web"}}}}`))
-	if err != nil || len(out) != 1 || out[0].Data["head"].(event.Data)["fork"] != true || !out[0].Actor.Self {
+	_, out, err := a.Normalize(context.Background(), "pull_request", []byte(`{"action":"opened","repository":{"full_name":"acme/web","id":1},"installation":{"id":42},"sender":{"login":"app[bot]"},"pull_request":{"number":5,"head":{"ref":"ww-5","repo":{"id":2,"full_name":"fork/web"}}}}`))
+	if err != nil || len(out) != 1 || out[0].Data["head"].(event.Data)["fork"] != true || out[0].Data["branch"] != "ww-5" || !out[0].Actor.Self {
 		t.Fatal(out, err)
 	}
 }

@@ -87,6 +87,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "branch": {
+              "type": "string"
             }
           },
           "required": [
@@ -98,7 +101,8 @@
             "base",
             "head",
             "author",
-            "labels"
+            "labels",
+            "branch"
           ],
           "additionalProperties": false
         },
@@ -204,6 +208,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "branch": {
+              "type": "string"
             }
           },
           "required": [
@@ -215,7 +222,8 @@
             "base",
             "head",
             "author",
-            "labels"
+            "labels",
+            "branch"
           ],
           "additionalProperties": false
         },
@@ -321,6 +329,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "branch": {
+              "type": "string"
             }
           },
           "required": [
@@ -332,7 +343,8 @@
             "base",
             "head",
             "author",
-            "labels"
+            "labels",
+            "branch"
           ],
           "additionalProperties": false
         },
@@ -438,6 +450,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "branch": {
+              "type": "string"
             }
           },
           "required": [
@@ -449,7 +464,8 @@
             "base",
             "head",
             "author",
-            "labels"
+            "labels",
+            "branch"
           ],
           "additionalProperties": false
         },
@@ -555,6 +571,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "branch": {
+              "type": "string"
             }
           },
           "required": [
@@ -566,7 +585,8 @@
             "base",
             "head",
             "author",
-            "labels"
+            "labels",
+            "branch"
           ],
           "additionalProperties": false
         },
@@ -716,6 +736,9 @@
                 "comments"
               ],
               "additionalProperties": false
+            },
+            "branch": {
+              "type": "string"
             }
           },
           "required": [
@@ -728,7 +751,8 @@
             "head",
             "author",
             "labels",
-            "review"
+            "review",
+            "branch"
           ],
           "additionalProperties": false
         },
@@ -850,6 +874,9 @@
                 "author"
               ],
               "additionalProperties": false
+            },
+            "branch": {
+              "type": "string"
             }
           },
           "required": [
@@ -862,7 +889,8 @@
             "head",
             "author",
             "labels",
-            "comment"
+            "comment",
+            "branch"
           ],
           "additionalProperties": false
         },

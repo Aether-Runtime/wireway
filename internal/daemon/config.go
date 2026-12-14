@@ -80,23 +80,42 @@ func (d *Daemon) loadTriggers(paths []string) []trigger.Problem {
 	d.invalid = map[string]bool{}
 	host := d.hostProblems()
 	problems := []trigger.Problem{}
+	seen := map[string]bool{}
 	for _, path := range paths {
-		spec, issues := trigger.Read(path)
+		specs, issues := trigger.ReadAll(path)
 		if len(issues) > 0 {
-			spec.Schedule = nil
-			d.invalid[spec.Name] = true
 			var reasons []string
 			for _, issue := range issues {
 				reasons = append(reasons, issue.String())
 			}
-			d.red[spec.Name] = strings.Join(reasons, ", ")
-		} else {
-			for _, msg := range d.checkTrigger(spec, host) {
-				issues = append(issues, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
+			joined := strings.Join(reasons, ", ")
+			for _, spec := range specs {
+				spec.Schedule = nil
+				if spec.Name != "" {
+					d.invalid[spec.Name] = true
+					d.red[spec.Name] = joined
+					seen[spec.Name] = true
+				}
+				d.triggers = append(d.triggers, spec)
 			}
+			problems = append(problems, issues...)
+			continue
 		}
-		problems = append(problems, issues...)
-		d.triggers = append(d.triggers, spec)
+		for _, spec := range specs {
+			if seen[spec.Name] {
+				issue := trigger.Problem{File: path, Line: 1, Level: "error", Message: "duplicate trigger name " + spec.Name}
+				problems = append(problems, issue)
+				spec.Schedule = nil
+				d.invalid[spec.Name] = true
+				d.red[spec.Name] = issue.String()
+				continue
+			}
+			seen[spec.Name] = true
+			for _, msg := range d.checkTrigger(spec, host) {
+				problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
+			}
+			d.triggers = append(d.triggers, spec)
+		}
 	}
 	return problems
 }

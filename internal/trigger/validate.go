@@ -11,17 +11,22 @@ import (
 )
 
 type validator struct {
-	path     string
-	lines    []string
-	kinds    []string
-	clock    *Schedule
-	problems []Problem
+	path      string
+	lines     []string
+	startLine int
+	multi     bool
+	kinds     []string
+	clock     *Schedule
+	problems  []Problem
 }
 
 func (v *validator) report(key, message string) {
-	line := 1
-	for i, src := range v.lines {
-		name, _, _ := strings.Cut(src, "=")
+	line := v.startLine + 1
+	for i := v.startLine; i < len(v.lines); i++ {
+		if i > v.startLine && v.multi && isTriggerHeader(v.lines[i]) {
+			break
+		}
+		name, _, _ := strings.Cut(v.lines[i], "=")
 		if strings.Trim(name, " \t[]") == key {
 			line = i + 1
 			break
@@ -32,7 +37,11 @@ func (v *validator) report(key, message string) {
 
 func (v *validator) validate(spec Trigger, fields map[string]any) {
 	if !Name.MatchString(spec.Name) || !strings.HasSuffix(v.path, ".toml") {
-		v.report("", "invalid trigger name")
+		if v.multi {
+			v.report("name", "invalid trigger name")
+		} else {
+			v.report("", "invalid trigger name")
+		}
 	}
 	if strings.TrimSpace(spec.Run) == "" {
 		v.report("run", "run is required")
@@ -64,6 +73,10 @@ func (v *validator) keys(fields map[string]any) {
 				v.report(key, "empty "+key)
 			}
 		case "on", "match", "schedule", "limits", "run", "requires":
+		case "name":
+			if !v.multi {
+				v.report(key, "unknown key "+key)
+			}
 		default:
 			v.report(key, "unknown key "+key)
 		}

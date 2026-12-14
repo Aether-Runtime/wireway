@@ -55,157 +55,204 @@
           }
         }
       ]
-    }
-  },
-  "type": "object",
-  "required": [
-    "on",
-    "run"
-  ],
-  "additionalProperties": false,
-  "properties": {
-    "on": {
-      "oneOf": [
-        {
-          "type": "string",
-          "minLength": 1
-        },
-        {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "minItems": 1
-        }
-      ]
     },
-    "match": {
+    "triggerBase": {
       "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/condition"
-      }
-    },
-    "dir": {
-      "type": "string",
-      "minLength": 1
-    },
-    "thread": {
-      "type": "string",
-      "minLength": 1
-    },
-    "ensure": {
-      "type": "string",
-      "minLength": 1
-    },
-    "run": {
-      "type": "string",
-      "minLength": 1
-    },
-    "schedule": {
-      "type": "object",
-      "additionalProperties": false,
+      "required": [
+        "on",
+        "run"
+      ],
       "properties": {
-        "at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "cron": {
-          "type": "string",
-          "minLength": 1
-        },
-        "tz": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "oneOf": [
-        {
-          "required": [
-            "at"
-          ],
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "tz"
-                ]
+        "on": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
               },
-              {
-                "required": [
-                  "cron"
+              "minItems": 1
+            }
+          ]
+        },
+        "match": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/condition"
+          }
+        },
+        "dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ensure": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "cron": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tz": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "at"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "tz"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "cron"
+                    ]
+                  }
                 ]
               }
-            ]
+            },
+            {
+              "required": [
+                "cron"
+              ],
+              "not": {
+                "required": [
+                  "at"
+                ]
+              }
+            }
+          ]
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "time": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
-        {
-          "required": [
-            "cron"
-          ],
-          "not": {
-            "required": [
-              "at"
-            ]
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "secret": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cli": {
+                "type": "string",
+                "minLength": 1
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "check": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
-      ]
+      },
+      "if": {
+        "properties": {
+          "on": {
+            "const": "schedule"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "schedule"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "schedule"
+          ]
+        }
+      }
     },
-    "limits": {
+    "singleTrigger": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/triggerBase"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "namedTrigger": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/triggerBase"
+        }
+      ],
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "unevaluatedProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/singleTrigger"
+    },
+    {
       "type": "object",
+      "required": [
+        "trigger"
+      ],
       "additionalProperties": false,
       "properties": {
-        "time": {
-          "type": "string",
-          "minLength": 1
-        }
-      }
-    },
-    "requires": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "minProperties": 1,
-        "maxProperties": 1,
-        "additionalProperties": false,
-        "properties": {
-          "secret": {
-            "type": "string",
-            "minLength": 1
-          },
-          "cli": {
-            "type": "string",
-            "minLength": 1
-          },
-          "file": {
-            "type": "string",
-            "minLength": 1
-          },
-          "check": {
-            "type": "string",
-            "minLength": 1
+        "trigger": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/namedTrigger"
           }
         }
       }
     }
-  },
-  "if": {
-    "properties": {
-      "on": {
-        "const": "schedule"
-      }
-    }
-  },
-  "then": {
-    "required": [
-      "schedule"
-    ]
-  },
-  "else": {
-    "not": {
-      "required": [
-        "schedule"
-      ]
-    }
-  }
+  ]
 }

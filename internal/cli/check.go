@@ -24,7 +24,7 @@ func (o options) add(args []string) int {
 	if err != nil {
 		return o.fail(1, err)
 	}
-	if _, problems := trigger.Parse(path, data); len(problems) > 0 {
+	if _, problems := trigger.ParseAll(path, data); len(problems) > 0 {
 		return o.fail(1, problems[0])
 	}
 	dest := filepath.Join(check.ConfigDir(), "triggers", filepath.Base(path))
@@ -127,14 +127,24 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 			return append(problems, installed...)
 		}
 	}
+	seen := map[string]string{}
 	for _, path := range triggerFiles(paths) {
-		spec, issues := trigger.Read(path)
+		specs, issues := trigger.ReadAll(path)
 		problems = append(problems, issues...)
-		if static {
-			continue
-		}
-		for _, msg := range cfg.Check(spec, secrets) {
-			problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
+		for _, spec := range specs {
+			if spec.Name != "" {
+				if prev, dup := seen[spec.Name]; dup && prev != path {
+					problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: "duplicate trigger name " + spec.Name})
+				} else {
+					seen[spec.Name] = path
+				}
+			}
+			if static || len(issues) > 0 {
+				continue
+			}
+			for _, msg := range cfg.Check(spec, secrets) {
+				problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
+			}
 		}
 	}
 	return problems

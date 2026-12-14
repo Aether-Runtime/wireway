@@ -355,10 +355,10 @@ func TestPlainGitHubWebhooksAndForkFix(t *testing.T) {
 		t.Fatalf("expected startup_failure and timed_out to emit github.check.failed, got %s and %s", e4.Type, e5.Type)
 	}
 
-	if e1.Type != "github.pull_request.opened" || e1.Data["head"].(event.Data)["fork"] != false {
-		t.Fatalf("expected internal PR on forked repo to have head.fork=false, got %+v", e1.Data["head"])
+	if e1.Type != "github.pull_request.opened" || e1.Data["head"].(event.Data)["fork"] != false || e1.Data["branch"] != "fix" {
+		t.Fatalf("expected internal PR on forked repo to have head.fork=false and branch=fix, got %+v", e1.Data)
 	}
-	if e2.Type != "github.pull_request.review" {
+	if e2.Type != "github.pull_request.review" || e2.Data["branch"] != "fix" {
 		t.Fatalf("unexpected e2: %+v", e2)
 	}
 	if comments := e2.Data["review"].(event.Data)["comments"].([]any); len(comments) != 0 {

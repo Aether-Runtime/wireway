@@ -63,6 +63,7 @@ func (i item) prFields(base repo) event.Data {
 		"sha":  i.Head.SHA,
 		"fork": i.Head.Repo.isForkOf(base),
 	}
+	fields["branch"] = i.Head.Ref
 	fields["base"] = i.Base.Ref
 	fields["draft"] = i.Draft
 	return fields

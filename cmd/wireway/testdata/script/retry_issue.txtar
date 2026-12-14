@@ -2,27 +2,20 @@ exec python3 $HARNESS case.py
 -- case.py --
 checkout, remote = example_checkout("implement-github")
 script("claude", "git commit --allow-empty -m Change && git push origin HEAD")
-script(
-    "gh",
-    """
-case "$1 $2" in
-"pr list") echo 130 ;;
-"repo view") echo acme/web ;;
-"pr view") echo 2025-01-01T00:00:00Z ;;
-esac""",
-)
+script("gh", "exit 0")
 start()
 emit(issue, number=7, label="agent")
 first = finished()[0]
 assert first["status"] == "done", output(first, "stderr")
-sha = git("rev-parse", "issue-7", cwd=remote)
-emit(merge, number=130, head={"ref": "issue-7", "sha": sha, "fork": False})
+sha = git("rev-parse", "ww-7", cwd=remote)
+emit(merge, number=130, branch="ww-7", head={"ref": "ww-7", "sha": sha, "fork": False})
 clean = finished(2)[1]
+assert clean["status"] == "done", output(clean, "stderr")
 assert not Path(first["dir"]).exists(), output(clean)
 emit(issue, number=7, label="agent")
 retry = finished(3)[2]
 assert retry["status"] == "done", output(retry, "stderr")
 assert retry["dir"] == first["dir"] and retry["thread"] == first["thread"]
-assert git("branch", "--show-current", cwd=retry["dir"]).startswith("issue-7-")
-assert git("rev-parse", "issue-7", cwd=checkout) == sha
-assert git("rev-parse", "issue-7", cwd=remote) == sha
+assert git("branch", "--show-current", cwd=retry["dir"]).startswith("ww-7-")
+assert git("rev-parse", "ww-7", cwd=checkout) == sha
+assert git("rev-parse", "ww-7", cwd=remote) == sha

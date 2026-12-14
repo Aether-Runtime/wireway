@@ -1,8 +1,28 @@
+[[trigger]]
+name = "implement-github"
 on = "github.issue.labeled"
 match = { repo = "acme/web", label = "agent", "actor.name" = { is = "me" } }
-dir = "~/wt/web/issue-{number}"
-ensure = "~/.config/wireway/bin/create-worktree ~/code/web issue-{number} {dir}"
-thread = "{repo}#{number}"
-run = "~/.config/wireway/bin/agent-turn {thread} \"$(cat ~/.config/wireway/prompts/implement.md)\""
+dir = "~/wt/web/ww-{number}"
+ensure = "~/.config/wireway/bin/create-worktree ~/code/web ww-{number} {dir}"
+thread = "{repo}:ww-{number}"
+run = "~/.config/wireway/bin/claude-thread {thread} \"$(cat ~/.config/wireway/prompts/implement.md)\""
 requires = [{ cli = "claude" }, { cli = "gh" }]
 limits = { time = "3h" }
+
+[[trigger]]
+name = "follow-up"
+on = ["github.check.failed", "github.pull_request.review"]
+match = { repo = "acme/web", branch = { glob = "ww-*" } }
+dir = "~/wt/web/{branch}"
+thread = "{repo}:{branch}"
+run = "~/.config/wireway/bin/claude-thread {thread}"
+requires = [{ cli = "claude" }, { cli = "gh" }]
+limits = { time = "3h" }
+
+[[trigger]]
+name = "cleanup"
+on = ["github.pull_request.merged", "github.pull_request.closed"]
+match = { repo = "acme/web", branch = { glob = "ww-*" } }
+dir = "~/wt/web/{branch}"
+thread = "{repo}:{branch}"
+run = "~/.config/wireway/bin/remove-worktree-if-safe {dir} {head.sha}"

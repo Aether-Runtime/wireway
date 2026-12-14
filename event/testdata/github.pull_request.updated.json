@@ -24,7 +24,8 @@
     "labels": [
       "bug",
       "agent"
-    ]
+    ],
+    "branch": "feat/retry"
   },
   "repo": "acme/web"
 }

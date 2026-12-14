@@ -1,0 +1,84 @@
+exec python3 $HARNESS case.py
+-- case.py --
+checkout, remote = example_checkout("implement-github")
+script("gh", "exit 0")
+script(
+    "claude",
+    r"""
+set -eu
+turn=$WIREWAY_THREAD_TURN
+if [ "$turn" = 2 ]; then
+  touch "$HOME/in-followup"
+  while [ ! -f "$HOME/release-followup" ]; do sleep 0.05; done
+fi
+echo "turn-$turn" >> log
+git add log
+git commit -m "Turn $turn"
+git push origin HEAD
+""",
+)
+
+# 1. Cross-file duplicate trigger name is rejected by wireway check.
+dup = triggers / "follow-up.toml"
+dup.write_text('on = "github.check.failed"\nrun = "true"\n')
+cli("check", rc=1)
+dup.unlink()
+cli("check")
+
+# 2. Start daemon and verify all 3 triggers from implement-github.toml loaded.
+start()
+names = {t["name"] for t in js("triggers")}
+assert names == {"implement-github", "follow-up", "cleanup"}, names
+
+# Dry-run preview works for each named trigger in the multi-trigger file.
+preview = js("triggers", "test", "implement-github", "--event", repo / "event/testdata/github.issue.labeled.json")
+assert preview["matches"] and preview["dir"].endswith("/wt/web/ww-130"), preview
+
+# 3. Label issue #7 -> implement-github creates ww-7 worktree, zero subscriptions.
+emit(issue, number=7, label="agent")
+first = finished(1)[0]
+assert first["status"] == "done" and first["trigger"] == "implement-github", (first, output(first, "stderr"))
+directory = Path(first["dir"])
+assert directory == home / "wt/web/ww-7" and directory.exists()
+assert not subs()
+
+# 4. Teammate branch "issue-7" does not match ww-* glob.
+emit(ci, branch="issue-7")
+time.sleep(0.25)
+assert len(jobs()) == 1, jobs()
+
+# 5. Follow-up on ww-7 runs, and merge arriving mid-turn queues cleanup behind it.
+emit(ci, branch="ww-7")
+wait(lambda: (home / "in-followup").exists())
+
+# Push is done inside turn 2 before exit; predict or let turn 2 finish after queuing cleanup.
+# First verify cleanup queues while follow-up is active on the same thread.
+emit(merge, number=130, branch="ww-7", head={"ref": "ww-7", "sha": "will-be-checked", "fork": False})
+wait(lambda: any(j["trigger"] == "cleanup" and j["status"] == "queued" for j in jobs()))
+assert directory.exists()
+
+# Release turn 2: follow-up pushes, then queued cleanup runs (skips safely due to SHA mismatch).
+(home / "release-followup").touch()
+after_mismatch = finished(3)
+assert after_mismatch[1]["trigger"] == "follow-up" and after_mismatch[1]["status"] == "done", after_mismatch[1]
+assert after_mismatch[1]["thread"] == first["thread"]
+assert after_mismatch[2]["trigger"] == "cleanup" and after_mismatch[2]["status"] == "done", after_mismatch[2]
+assert after_mismatch[2]["thread"] == first["thread"]
+assert directory.exists()
+
+# 6. Merge with the actual pushed HEAD SHA moves ww-7 to trash.
+sha = git("rev-parse", "ww-7", cwd=remote)
+emit(merge, number=130, branch="ww-7", head={"ref": "ww-7", "sha": sha, "fork": False})
+cleaned = finished(4)[3]
+assert cleaned["trigger"] == "cleanup" and cleaned["status"] == "done", (cleaned, output(cleaned, "stderr"))
+assert not directory.exists()
+assert list((home / ".local/share/wireway/trash").glob("ww-7-*/log"))
+
+# 7. Late CI failure after cleanup must NOT recreate dir and must be visible as refused/dir_missing in wireway runs.
+emit(ci, branch="ww-7")
+late = finished(5)[4]
+assert late["trigger"] == "follow-up", late
+assert (late["status"], late["exit_code"], late["reason"]) == ("refused", 78, "dir_missing"), late
+assert not directory.exists()
+runs_text = cli("runs")
+assert "refused" in runs_text and "follow-up" in runs_text, runs_text
