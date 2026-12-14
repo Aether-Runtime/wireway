@@ -60,28 +60,96 @@ func isTailscaleAddr(addr netip.Addr) bool {
 	return tailscaleIPv4.Contains(addr) || tailscaleIPv6.Contains(addr)
 }
 
-func validateNoAuth(listen, publicURL string) error {
-	if strings.TrimSpace(publicURL) != "" {
-		return errors.New("--no-auth cannot be used with --public-url")
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
 	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
+}
+
+func listenHost(listen string) (string, error) {
 	if listen == "" {
 		listen = "127.0.0.1:8090"
 	}
 	host, _, err := net.SplitHostPort(listen)
 	if err != nil {
-		return fmt.Errorf("--no-auth invalid listen address %q: %w", listen, err)
+		return "", fmt.Errorf("invalid listen address %q: %w", listen, err)
 	}
-	if host == "" {
-		return fmt.Errorf("--no-auth requires a loopback or Tailscale listen address (got %q)", listen)
+	return host, nil
+}
+
+func validateListen(opts Options) error {
+	host, err := listenHost(opts.Listen)
+	if err != nil {
+		return err
 	}
-	if strings.EqualFold(host, "localhost") {
+	if opts.NoAuth {
+		if strings.TrimSpace(opts.PublicURL) != "" {
+			return errors.New("--no-auth cannot be used with --public-url")
+		}
+		if host == "" {
+			return fmt.Errorf("--no-auth requires a loopback or Tailscale listen address (got %q)", opts.Listen)
+		}
+		if isLoopbackHost(host) {
+			return nil
+		}
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !isTailscaleAddr(addr) {
+			return fmt.Errorf("--no-auth requires a loopback or Tailscale listen address (got %q)", opts.Listen)
+		}
 		return nil
 	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil || (!addr.IsLoopback() && !isTailscaleAddr(addr)) {
-		return fmt.Errorf("--no-auth requires a loopback or Tailscale listen address (got %q)", listen)
+	if !isLoopbackHost(host) && strings.TrimSpace(opts.PublicURL) == "" {
+		return fmt.Errorf("--public-url is required when listening on a non-loopback address (got %q)", opts.Listen)
 	}
 	return nil
+}
+
+type Credentials struct {
+	Token        string `json:"token,omitempty"`
+	GitHubSecret string `json:"github_webhook_secret,omitempty"`
+	LinearSecret string `json:"linear_webhook_secret,omitempty"`
+}
+
+func ReadCredentials(ctx context.Context, opts Options) (Credentials, error) {
+	dbPath := opts.DBPath
+	if dbPath == "" {
+		dbPath = filepath.Join(check.State(), "server.db")
+	}
+	if dbPath != ":memory:" {
+		if _, err := os.Stat(dbPath); err != nil {
+			if os.IsNotExist(err) {
+				return Credentials{}, fmt.Errorf("server database not found at %s; start wireway serve first", dbPath)
+			}
+			return Credentials{}, err
+		}
+	}
+	st, err := openStore(ctx, dbPath)
+	if err != nil {
+		return Credentials{}, err
+	}
+	defer st.Close()
+
+	read := func(key, override string) (string, error) {
+		if override != "" {
+			return override, nil
+		}
+		return st.getMeta(ctx, key)
+	}
+	var creds Credentials
+	if !opts.NoAuth {
+		if creds.Token, err = read("token", opts.Token); err != nil {
+			return Credentials{}, err
+		}
+	}
+	if creds.GitHubSecret, err = read("github_secret", opts.GitHubSecret); err != nil {
+		return Credentials{}, err
+	}
+	if creds.LinearSecret, err = read("linear_secret", opts.LinearSecret); err != nil {
+		return Credentials{}, err
+	}
+	return creds, nil
 }
 
 type Server struct {
@@ -89,6 +157,7 @@ type Server struct {
 	publicURL    string
 	token        string
 	noAuth       bool
+	generated    bool
 	github       githubAPI
 	githubSecret string
 	linearSecret string
@@ -96,10 +165,8 @@ type Server struct {
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
-	if opts.NoAuth {
-		if err := validateNoAuth(opts.Listen, opts.PublicURL); err != nil {
-			return nil, err
-		}
+	if err := validateListen(opts); err != nil {
+		return nil, err
 	}
 	dbPath := opts.DBPath
 	if dbPath == "" {
@@ -114,19 +181,20 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	var token string
+	var tokNew, ghNew, linNew bool
 	if !opts.NoAuth {
-		token, err = st.ensureSecret(ctx, "token", opts.Token)
+		token, tokNew, err = st.ensureSecret(ctx, "token", opts.Token)
 		if err != nil {
 			st.Close()
 			return nil, err
 		}
 	}
-	ghSecret, err := st.ensureSecret(ctx, "github_secret", opts.GitHubSecret)
+	ghSecret, ghNew, err := st.ensureSecret(ctx, "github_secret", opts.GitHubSecret)
 	if err != nil {
 		st.Close()
 		return nil, err
 	}
-	linSecret, err := st.ensureSecret(ctx, "linear_secret", opts.LinearSecret)
+	linSecret, linNew, err := st.ensureSecret(ctx, "linear_secret", opts.LinearSecret)
 	if err != nil {
 		st.Close()
 		return nil, err
@@ -136,6 +204,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		publicURL:    strings.TrimRight(opts.PublicURL, "/"),
 		token:        token,
 		noAuth:       opts.NoAuth,
+		generated:    tokNew || ghNew || linNew,
 		github:       githubAPI{Token: opts.GitHubToken, Bot: opts.GitHubBot, Base: opts.GitHubBase, Client: opts.GitHubClient},
 		githubSecret: ghSecret,
 		linearSecret: linSecret,
@@ -175,24 +244,7 @@ func Serve(ctx context.Context, opts Options) error {
 	if displayURL == "" {
 		displayURL = "http://" + listener.Addr().String()
 	}
-	fmt.Fprintf(out, "listening on %s\n", listener.Addr())
-	if srv.noAuth {
-		fmt.Fprintf(out, "auth: disabled (--no-auth)\n")
-		fmt.Fprintf(out, "connect host: wireway login --server %s\n", displayURL)
-	} else {
-		fmt.Fprintf(out, "token: %s\n", srv.token)
-		fmt.Fprintf(out, "connect host: wireway login --server %s --token %s\n", displayURL, srv.token)
-	}
-	fmt.Fprintf(out, "github webhook: %s/webhooks/github (secret: %s)\n", displayURL, srv.githubSecret)
-	switch {
-	case opts.GitHubTokenSource != "":
-		fmt.Fprintf(out, "github api: using %s\n", opts.GitHubTokenSource)
-	case opts.GitHubToken != "":
-		fmt.Fprintf(out, "github api: configured\n")
-	default:
-		fmt.Fprintf(out, "github api: unauthenticated (set GITHUB_TOKEN or run gh auth login for inline review comments)\n")
-	}
-	fmt.Fprintf(out, "linear webhook: %s/webhooks/linear (secret: %s)\n", displayURL, srv.linearSecret)
+	srv.writeBanner(out, listener.Addr().String(), displayURL, opts.GitHubTokenSource, opts.GitHubToken, isInteractive(out))
 
 	httpServer := http.Server{
 		Handler:           srv.Handler(),
@@ -210,6 +262,48 @@ func Serve(ctx context.Context, opts Options) error {
 		return httpServer.Shutdown(deadline)
 	case err := <-stopped:
 		return err
+	}
+}
+
+func isInteractive(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func (s *Server) writeBanner(out io.Writer, listenAddr, displayURL, ghSource, ghToken string, interactive bool) {
+	showSecrets := s.generated && interactive
+	fmt.Fprintf(out, "listening on %s\n", listenAddr)
+	if s.noAuth {
+		fmt.Fprintf(out, "auth: disabled (--no-auth)\n")
+		fmt.Fprintf(out, "connect host: wireway login --server %s\n", displayURL)
+	} else if showSecrets {
+		fmt.Fprintf(out, "token: %s\n", s.token)
+		fmt.Fprintf(out, "connect host: wireway login --server %s --token %s\n", displayURL, s.token)
+	} else {
+		fmt.Fprintf(out, "connect host: wireway login --server %s --token <token>\n", displayURL)
+	}
+	if showSecrets {
+		fmt.Fprintf(out, "github webhook: %s/webhooks/github (secret: %s)\n", displayURL, s.githubSecret)
+	} else {
+		fmt.Fprintf(out, "github webhook: %s/webhooks/github\n", displayURL)
+	}
+	switch {
+	case ghSource != "":
+		fmt.Fprintf(out, "github api: using %s\n", ghSource)
+	case ghToken != "":
+		fmt.Fprintf(out, "github api: configured\n")
+	default:
+		fmt.Fprintf(out, "github api: unauthenticated (set GITHUB_TOKEN or run gh auth login for inline review comments)\n")
+	}
+	if showSecrets {
+		fmt.Fprintf(out, "linear webhook: %s/webhooks/linear (secret: %s)\n", displayURL, s.linearSecret)
+	} else {
+		fmt.Fprintf(out, "linear webhook: %s/webhooks/linear\n", displayURL)
+		fmt.Fprintf(out, "run `wireway serve credentials` to show the token and webhook secrets\n")
 	}
 }
 
@@ -249,9 +343,7 @@ func (s *Server) baseURL(r *http.Request) string {
 		return s.publicURL
 	}
 	scheme := "http"
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		scheme = strings.TrimSpace(strings.Split(proto, ",")[0])
-	} else if r.TLS != nil {
+	if r.TLS != nil {
 		scheme = "https"
 	}
 	return scheme + "://" + r.Host

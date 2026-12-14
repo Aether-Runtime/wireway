@@ -77,24 +77,34 @@ func hashSecret(v string) string {
 func randomSecret() string { return rand.Text() }
 
 // ensureSecret returns override if non-empty, otherwise loads or generates a
-// persistent secret in the meta table.
-func (s *store) ensureSecret(ctx context.Context, key, override string) (string, error) {
+// persistent secret in the meta table. The bool reports whether a new secret
+// was generated on this call.
+func (s *store) ensureSecret(ctx context.Context, key, override string) (string, bool, error) {
 	if override != "" {
-		return override, nil
+		return override, false, nil
 	}
 	var existing string
 	err := s.sql.QueryRowContext(ctx, `SELECT val FROM meta WHERE key=?`, key).Scan(&existing)
 	if err == nil && existing != "" {
-		return existing, nil
+		return existing, false, nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", err
+		return "", false, err
 	}
 	value := randomSecret() + randomSecret()
 	if _, err := s.sql.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key, val) VALUES(?, ?)`, key, value); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return value, nil
+	return value, true, nil
+}
+
+func (s *store) getMeta(ctx context.Context, key string) (string, error) {
+	var val string
+	err := s.sql.QueryRowContext(ctx, `SELECT val FROM meta WHERE key=?`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return val, err
 }
 
 func (s *store) subscribe() (<-chan struct{}, func()) {

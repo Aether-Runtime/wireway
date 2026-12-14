@@ -42,12 +42,19 @@ def read_log():
     return srv_log.read_text()
 
 try:
-    wait(lambda: "linear webhook:" in read_log())
+    wait(lambda: "wireway serve credentials" in read_log())
     banner = read_log()
     assert "github api: using gh auth token" in banner, banner
     assert "gho_from_gh_cli" not in banner, "gh token leaked to banner"
-    token = re.search(r"token: (\S+)", banner).group(1)
-    gh_secret = re.search(r"github webhook: \S+ \(secret: ([^)]+)\)", banner).group(1)
+
+    # Non-TTY startup log must never contain raw secrets; fetch via `wireway serve credentials`.
+    creds = js("serve", "credentials", "--db", str(srv_db))
+    token = creds["token"]
+    gh_secret = creds["github_webhook_secret"]
+    lin_secret = creds["linear_webhook_secret"]
+    assert token and gh_secret and lin_secret, creds
+    assert token not in banner and gh_secret not in banner and lin_secret not in banner, banner
+    assert f"token: {token}" in cli("serve", "credentials", "--db", str(srv_db))
 
     # Bad token is rejected by wireway login.
     cli("login", "--server", srv_url, "--token", "wrong-token", rc=1)
@@ -107,9 +114,10 @@ finally:
     srv.wait(timeout=10)
     log_file.close()
 
-# 2. Verify --no-auth refuses --public-url and non-loopback/non-Tailscale addresses.
+# 2. Verify --no-auth and non-loopback --public-url safeguards.
 cli("serve", "--no-auth", "--public-url", "https://hooks.example.com", "--db", str(base / "bad.db"), rc=1)
 cli("serve", "--no-auth", "--listen", "0.0.0.0:8090", "--db", str(base / "bad.db"), rc=1)
+cli("serve", "--listen", "0.0.0.0:8090", "--db", str(base / "bad.db"), rc=1)
 
 # 3. Test wireway serve --no-auth on loopback (localhost / Tailscale mode, zero tokens).
 port2 = free_port()

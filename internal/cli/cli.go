@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,6 +29,7 @@ const usage = `wireway — run commands when events happen
   wireway events [--on TYPE] [--follow]              wireway events replay|schema ID_OR_TYPE
   wireway daemon [install|uninstall]
   wireway serve [--listen ADDR] [--public-url URL] [--db PATH] [--token TOKEN] [--no-auth]
+  wireway serve credentials [--db PATH]
   wireway login [--server URL] [--token TOKEN]
   wireway connect github|linear
   wireway hook create NAME                           wireway hook github OWNER/REPO
@@ -88,9 +90,6 @@ func (o options) daemon(args []string) int {
 }
 
 func (o options) serve(args []string) int {
-	if len(args) > 0 {
-		return o.fail(64, usage)
-	}
 	envOr := func(flag, env string) string {
 		if v := o.get(flag); v != "" {
 			return v
@@ -98,6 +97,36 @@ func (o options) serve(args []string) int {
 		return os.Getenv(env)
 	}
 	noAuth := o.has("no-auth") || os.Getenv("WIREWAY_NO_AUTH") == "1" || strings.EqualFold(os.Getenv("WIREWAY_NO_AUTH"), "true")
+	if len(args) == 1 && args[0] == "credentials" {
+		creds, err := serve.ReadCredentials(context.Background(), serve.Options{
+			DBPath:       envOr("db", "WIREWAY_DB"),
+			Token:        envOr("token", "WIREWAY_TOKEN"),
+			NoAuth:       noAuth,
+			GitHubSecret: os.Getenv("GITHUB_WEBHOOK_SECRET"),
+			LinearSecret: os.Getenv("LINEAR_WEBHOOK_SECRET"),
+		})
+		if err != nil {
+			return o.fail(1, err)
+		}
+		if o.json {
+			return o.show(creds)
+		}
+		var lines []string
+		if creds.Token != "" {
+			lines = append(lines, "token: "+creds.Token)
+		}
+		if creds.GitHubSecret != "" {
+			lines = append(lines, "github_webhook_secret: "+creds.GitHubSecret)
+		}
+		if creds.LinearSecret != "" {
+			lines = append(lines, "linear_webhook_secret: "+creds.LinearSecret)
+		}
+		fmt.Println(strings.Join(lines, "\n"))
+		return 0
+	}
+	if len(args) > 0 {
+		return o.fail(64, usage)
+	}
 	ghToken, ghSource := resolveGitHubToken()
 	opts := serve.Options{
 		Listen:            envOr("listen", "WIREWAY_LISTEN"),

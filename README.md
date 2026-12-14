@@ -104,7 +104,7 @@ cloudflared tunnel --url http://127.0.0.1:8090
 wireway serve --listen 127.0.0.1:8090 --public-url https://<your-tunnel-host>
 ```
 
-`wireway serve` prints a copy-pasteable login command and webhook endpoints. Point your host at it and wire up a GitHub repository in two commands:
+`wireway serve` prints newly generated secrets only once to an interactive terminal (never to service logs). Run `wireway serve credentials` at any time to display the token and webhook secrets. Listening on any non-loopback address without `--no-auth` requires `--public-url`. Point your host at the server and wire up a GitHub repository in two commands:
 
 ```sh
 wireway login --server https://hooks.example.com --token <token>

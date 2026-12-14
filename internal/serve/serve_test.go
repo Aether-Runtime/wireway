@@ -176,6 +176,94 @@ func TestNoAuthRestrictions(t *testing.T) {
 	}
 }
 
+func TestPublicURLRequiredOffLoopback(t *testing.T) {
+	ctx := context.Background()
+	for _, listen := range []string{":8090", "0.0.0.0:8090", "[::]:8090", "192.168.1.5:8090", "100.64.0.1:8090"} {
+		if s, err := Open(ctx, Options{DBPath: ":memory:", Listen: listen}); err == nil {
+			s.Close()
+			t.Fatalf("expected --public-url requirement for %q", listen)
+		}
+		s, err := Open(ctx, Options{DBPath: ":memory:", Listen: listen, PublicURL: "https://hooks.example.com"})
+		if err != nil {
+			t.Fatalf("expected %q with --public-url to succeed, got %v", listen, err)
+		}
+		s.Close()
+	}
+	for _, listen := range []string{"", "127.0.0.1:8090", "[::1]:8090", "localhost:8090"} {
+		s, err := Open(ctx, Options{DBPath: ":memory:", Listen: listen})
+		if err != nil {
+			t.Fatalf("expected loopback %q without --public-url to succeed, got %v", listen, err)
+		}
+		s.Close()
+	}
+}
+
+func TestBannerSecretsAndReadCredentials(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "server.db")
+
+	if _, err := ReadCredentials(ctx, Options{DBPath: dbPath}); err == nil {
+		t.Fatal("expected error when server.db does not exist")
+	}
+
+	s1, err := Open(ctx, Options{DBPath: dbPath, PublicURL: "https://hooks.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s1.generated {
+		t.Fatal("expected generated=true on first open")
+	}
+
+	// Non-TTY on first generation must NOT print secrets.
+	var nonTTY bytes.Buffer
+	s1.writeBanner(&nonTTY, "127.0.0.1:8090", "https://hooks.example.com", "", "", false)
+	out := nonTTY.String()
+	if strings.Contains(out, s1.Token()) || strings.Contains(out, s1.GitHubSecret()) || strings.Contains(out, s1.LinearSecret()) {
+		t.Fatalf("secrets leaked to non-TTY output:\n%s", out)
+	}
+	if !strings.Contains(out, "wireway serve credentials") {
+		t.Fatalf("missing credentials hint:\n%s", out)
+	}
+
+	// Interactive TTY on first generation prints secrets.
+	var tty bytes.Buffer
+	s1.writeBanner(&tty, "127.0.0.1:8090", "https://hooks.example.com", "", "", true)
+	out = tty.String()
+	if !strings.Contains(out, s1.Token()) || !strings.Contains(out, s1.GitHubSecret()) || !strings.Contains(out, s1.LinearSecret()) {
+		t.Fatalf("expected secrets on first interactive start:\n%s", out)
+	}
+	tok, gh, lin := s1.Token(), s1.GitHubSecret(), s1.LinearSecret()
+	s1.Close()
+
+	// Reopening existing DB must NOT print secrets even on an interactive TTY.
+	s2, err := Open(ctx, Options{DBPath: dbPath, PublicURL: "https://hooks.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if s2.generated {
+		t.Fatal("expected generated=false on reopen")
+	}
+	var restartTTY bytes.Buffer
+	s2.writeBanner(&restartTTY, "127.0.0.1:8090", "https://hooks.example.com", "", "", true)
+	out = restartTTY.String()
+	if strings.Contains(out, tok) || strings.Contains(out, gh) || strings.Contains(out, lin) {
+		t.Fatalf("secrets leaked on restart:\n%s", out)
+	}
+	if !strings.Contains(out, "wireway serve credentials") {
+		t.Fatalf("missing credentials hint on restart:\n%s", out)
+	}
+
+	// ReadCredentials returns the stored secrets cleanly.
+	creds, err := ReadCredentials(ctx, Options{DBPath: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds.Token != tok || creds.GitHubSecret != gh || creds.LinearSecret != lin {
+		t.Fatalf("unexpected credentials: %+v", creds)
+	}
+}
+
 func TestPlainGitHubWebhooksAndForkFix(t *testing.T) {
 	ctx := context.Background()
 
