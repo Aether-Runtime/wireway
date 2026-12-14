@@ -14,37 +14,10 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/pelletier/go-toml/v2"
 
-	"wireway/event"
 	"wireway/internal/match"
 	"wireway/internal/render"
 	"wireway/internal/trigger"
 )
-
-type IgnoreRule struct {
-	On    any            `toml:"on"`
-	Match map[string]any `toml:"match,omitempty"`
-}
-
-func (r IgnoreRule) Patterns() []string {
-	switch raw := r.On.(type) {
-	case string:
-		if raw == "" {
-			return nil
-		}
-		return []string{raw}
-	case []string:
-		return raw
-	case []any:
-		out := make([]string, 0, len(raw))
-		for _, item := range raw {
-			if s, ok := item.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	}
-	return nil
-}
 
 type Config struct {
 	Shell      string            `toml:"shell"`
@@ -53,7 +26,6 @@ type Config struct {
 	Max        int               `toml:"max_runs"`
 	Server     string            `toml:"server"`
 	Identities map[string]string `toml:"identities"`
-	Ignore     []IgnoreRule      `toml:"ignore,omitempty"`
 }
 
 func xdg(key, def string) string {
@@ -222,32 +194,7 @@ func (c Config) Host() []string {
 			errs = append(errs, "missing root "+root)
 		}
 	}
-	for i, rule := range c.Ignore {
-		patterns := rule.Patterns()
-		if len(patterns) == 0 {
-			errs = append(errs, fmt.Sprintf("ignore[%d]: on is required", i))
-		}
-		for _, pattern := range patterns {
-			if pattern == "schedule" || len(match.Types(pattern)) == 0 {
-				errs = append(errs, fmt.Sprintf("ignore[%d]: unknown event type %s", i, pattern))
-			}
-		}
-		for key, cond := range rule.Match {
-			if err := match.Validate(cond); err != nil {
-				errs = append(errs, fmt.Sprintf("ignore[%d]: %s: %s", i, key, err.Error()))
-			}
-		}
-	}
 	return errs
-}
-
-func (c Config) Ignored(e event.Event) bool {
-	for _, rule := range c.Ignore {
-		if match.Trigger(e, "", rule.Patterns(), rule.Match, c.Identities[e.Source]) {
-			return true
-		}
-	}
-	return false
 }
 
 func usesMe(condition any) bool {

@@ -46,8 +46,8 @@ func (o options) remote(command string, args []string) int {
 	if command == "login" {
 		return o.login(cfg)
 	}
-	if cfg.Server == "" {
-		return o.fail(1, "server is not configured; run wireway login --server URL or set server in config.toml")
+	if cfg.Server == "" || cfg.Server == "local" {
+		return o.fail(1, "webhooks require an HTTP event server; run wireway login --server URL")
 	}
 	client := hosted.Client{Server: cfg.Server, Token: check.Token()}
 	switch command {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wireway/internal/check"
+	"wireway/internal/serve"
 )
 
 const systemdUnit = `[Unit]
@@ -61,6 +62,16 @@ func prepareHost() error {
 		return err
 	}
 	cfg.Path = os.Getenv("PATH")
+	if cfg.Server == "" {
+		if tok, _ := serve.ResolveGitHubToken(); tok != "" {
+			cfg.Server = "local"
+			if cfg.Identities["github"] == "" {
+				if login := serve.ResolveGitHubLogin(); login != "" {
+					cfg.Identities["github"] = login
+				}
+			}
+		}
+	}
 	if err := cfg.Save(); err != nil {
 		return err
 	}

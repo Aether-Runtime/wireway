@@ -77,9 +77,6 @@ func validateGitHubConfig(mode string, events []string, interval time.Duration, 
 		}
 	}
 	if mode == "poll" {
-		if len(queries) == 0 {
-			return fmt.Errorf("github poll mode requires at least one query (set [github].queries or --poll-github)")
-		}
 		if !hasToken {
 			return fmt.Errorf("github poll mode requires GITHUB_TOKEN or `gh auth login`")
 		}

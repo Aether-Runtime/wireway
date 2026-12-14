@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -151,7 +150,7 @@ func (o options) serve(args []string) int {
 	if len(o.flags["poll-github"]) > 0 && mode == "" {
 		mode = "poll"
 	}
-	ghToken, ghSource := resolveGitHubToken()
+	ghToken, ghSource := serve.ResolveGitHubToken()
 	opts := serve.Options{
 		Listen:             pick("listen", "WIREWAY_LISTEN", fileCfg.Listen),
 		PublicURL:          pick("public-url", "WIREWAY_PUBLIC_URL", fileCfg.PublicURL),
@@ -176,22 +175,6 @@ func (o options) serve(args []string) int {
 		return o.fail(1, err)
 	}
 	return 0
-}
-
-func resolveGitHubToken() (string, string) {
-	if token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); token != "" {
-		return token, "GITHUB_TOKEN"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "gh", "auth", "token").Output()
-	if err != nil {
-		return "", ""
-	}
-	if token := strings.TrimSpace(string(out)); token != "" {
-		return token, "gh auth token"
-	}
-	return "", ""
 }
 
 func (o options) schema(kind string) int {

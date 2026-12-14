@@ -85,7 +85,7 @@ func (d *Daemon) ingest(raw []byte, replay bool) error {
 	if !replay && !d.db.AppendEvent(e.ID, raw) {
 		return nil
 	}
-	if e.Actor.Self || d.cfg.Ignored(e) {
+	if e.Actor.Self {
 		return nil
 	}
 	seq := d.db.Last()

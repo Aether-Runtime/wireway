@@ -22,8 +22,12 @@ type githubPoller struct {
 	events   map[string]bool
 	interval time.Duration
 
-	mu    sync.Mutex
-	etags map[string]string
+	mu              sync.Mutex
+	etags           map[string]string
+	lastModified    map[string]string
+	rateReset       map[string]time.Time
+	nextNotifPoll   time.Time
+	notifNotAllowed bool
 }
 
 func newGitHubPoller(db *store, api githubAPI, queries, events []string, interval time.Duration) *githubPoller {
@@ -32,12 +36,14 @@ func newGitHubPoller(db *store, api githubAPI, queries, events []string, interva
 		ev[name] = true
 	}
 	return &githubPoller{
-		db:       db,
-		api:      api,
-		queries:  queries,
-		events:   ev,
-		interval: interval,
-		etags:    map[string]string{},
+		db:           db,
+		api:          api,
+		queries:      queries,
+		events:       ev,
+		interval:     interval,
+		etags:        map[string]string{},
+		lastModified: map[string]string{},
+		rateReset:    map[string]time.Time{},
 	}
 }
 
@@ -113,6 +119,18 @@ type ghCheckRunsResponse struct {
 	} `json:"check_runs"`
 }
 
+type ghNotification struct {
+	ID         string `json:"id"`
+	UpdatedAt  string `json:"updated_at"`
+	Repository struct {
+		FullName string `json:"full_name"`
+	} `json:"repository"`
+	Subject struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	} `json:"subject"`
+}
+
 type ghStatusResponse struct {
 	Statuses []struct {
 		ID      int64  `json:"id"`
@@ -137,7 +155,23 @@ type prSnapshot struct {
 	SeenChecks    map[string]bool `json:"seen_checks,omitempty"`
 }
 
+func rateBucket(path string) string {
+	if strings.HasPrefix(path, "/search/") {
+		return "search"
+	}
+	return "core"
+}
+
 func (p *githubPoller) getConditional(ctx context.Context, path string, out any) (modified bool, err error) {
+	bucket := rateBucket(path)
+	p.mu.Lock()
+	resetAt := p.rateReset[bucket]
+	etag := p.etags[path]
+	lastMod := p.lastModified[path]
+	p.mu.Unlock()
+	if !resetAt.IsZero() && time.Now().Before(resetAt) {
+		return false, nil
+	}
 	base := p.api.Base
 	if base == "" {
 		base = "https://api.github.com"
@@ -155,18 +189,35 @@ func (p *githubPoller) getConditional(ctx context.Context, path string, out any)
 	if p.api.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+p.api.Token)
 	}
-	p.mu.Lock()
-	etag := p.etags[path]
-	p.mu.Unlock()
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
+	}
+	if lastMod != "" {
+		req.Header.Set("If-Modified-Since", lastMod)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return false, err
 	}
 	defer resp.Body.Close()
+
+	p.recordRateHeaders(bucket, path, resp.Header)
+
 	if resp.StatusCode == http.StatusNotModified {
+		return false, nil
+	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		if path == "/notifications" {
+			p.mu.Lock()
+			p.notifNotAllowed = true
+			p.mu.Unlock()
+		}
+		return false, nil
+	}
+	if resp.StatusCode == http.StatusNotFound && path == "/notifications" {
+		p.mu.Lock()
+		p.notifNotAllowed = true
+		p.mu.Unlock()
 		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -177,10 +228,94 @@ func (p *githubPoller) getConditional(ctx context.Context, path string, out any)
 		p.etags[path] = next
 		p.mu.Unlock()
 	}
+	if lm := resp.Header.Get("Last-Modified"); lm != "" {
+		p.mu.Lock()
+		p.lastModified[path] = lm
+		p.mu.Unlock()
+	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func (p *githubPoller) recordRateHeaders(bucket, path string, h http.Header) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if h.Get("X-RateLimit-Remaining") == "0" {
+		if sec, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil && sec > 0 {
+			p.rateReset[bucket] = time.Unix(sec, 0)
+		} else {
+			p.rateReset[bucket] = time.Now().Add(time.Minute)
+		}
+	}
+	if path == "/notifications" {
+		if sec, err := strconv.Atoi(h.Get("X-Poll-Interval")); err == nil && sec > 0 {
+			p.nextNotifPoll = time.Now().Add(time.Duration(sec) * time.Second)
+		}
+	}
+}
+
+func subjectNumber(subjectURL string) int {
+	i := strings.LastIndex(subjectURL, "/")
+	if i < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(subjectURL[i+1:])
+	if err != nil || n < 1 {
+		return 0
+	}
+	return n
+}
+
+func (p *githubPoller) pollNotifications(ctx context.Context) error {
+	p.mu.Lock()
+	disabled := p.notifNotAllowed
+	nextAt := p.nextNotifPoll
+	p.mu.Unlock()
+	if disabled || (!nextAt.IsZero() && time.Now().Before(nextAt)) {
+		return nil
+	}
+	seeded, err := p.isSeeded(ctx, "__notifications__")
+	if err != nil {
+		return err
+	}
+	var threads []ghNotification
+	modified, err := p.getConditional(ctx, "/notifications", &threads)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	recordErr := func(e error) {
+		if e != nil && firstErr == nil {
+			firstErr = e
+		}
+	}
+	if modified {
+		for _, n := range threads {
+			repo := n.Repository.FullName
+			num := subjectNumber(n.Subject.URL)
+			if !ValidRepo(repo) || num < 1 {
+				continue
+			}
+			switch n.Subject.Type {
+			case "PullRequest":
+				recordErr(p.handleDiscoveredPR(ctx, repo, num, !seeded))
+			case "Issue":
+				if p.events["issues"] {
+					var raw ghSearchItem
+					if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/issues/%d", repo, num), &raw); err == nil {
+						raw.RepositoryURL = "https://api.github.com/repos/" + repo
+						recordErr(p.handleIssue(ctx, repo, raw, !seeded))
+					}
+				}
+			}
+		}
+	}
+	if !seeded {
+		recordErr(p.db.setPollState(ctx, "baseline", "__notifications__", "1"))
+	}
+	return firstErr
 }
 
 func repoFromURL(raw string) string {
@@ -212,7 +347,8 @@ func (p *githubPoller) pollOnce(ctx context.Context) error {
 		}
 	}
 
-	discoveredPRs := map[string]bool{}
+	recordErr(p.pollNotifications(ctx))
+
 	for _, rawQuery := range p.queries {
 		seeded, err := p.isSeeded(ctx, rawQuery)
 		if err != nil {
@@ -234,8 +370,6 @@ func (p *githubPoller) pollOnce(ctx context.Context) error {
 					continue
 				}
 				if item.PullRequest != nil {
-					key := fmt.Sprintf("%s#%d", repo, item.Number)
-					discoveredPRs[key] = true
 					recordErr(p.handleDiscoveredPR(ctx, repo, item.Number, !seeded))
 				} else if p.events["issues"] {
 					recordErr(p.handleIssue(ctx, repo, item, !seeded))
@@ -255,9 +389,6 @@ func (p *githubPoller) pollOnce(ctx context.Context) error {
 		var snap prSnapshot
 		if json.Unmarshal([]byte(raw), &snap) != nil || snap.Repo == "" || snap.Number < 1 {
 			continue
-		}
-		if discoveredPRs[key] {
-			// Already checked during discovery if newly added; still poll reviews/comments/checks below.
 		}
 		recordErr(p.pollTrackedPR(ctx, key, snap))
 	}

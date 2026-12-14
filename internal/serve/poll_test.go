@@ -309,3 +309,129 @@ queries = ["repo:acme/web is:pr author:@me"]
 		t.Fatal("expected unknown field error")
 	}
 }
+
+func TestGitHubNotificationsAndRateBudget(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	phase := 1
+	notifCalls := 0
+	searchCalls := 0
+	lastModSeen := false
+
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		p := phase
+		mu.Unlock()
+
+		switch r.URL.Path {
+		case "/notifications":
+			mu.Lock()
+			notifCalls++
+			if r.Header.Get("If-Modified-Since") == "Sun, 13 Dec 2026 00:00:00 GMT" {
+				lastModSeen = true
+			}
+			mu.Unlock()
+			w.Header().Set("Last-Modified", "Sun, 13 Dec 2026 00:00:00 GMT")
+			if p == 1 {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode([]map[string]any{})
+				return
+			}
+			// Respect X-Poll-Interval on phase 2 so phase 3 skips /notifications.
+			w.Header().Set("X-Poll-Interval", "60")
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id":         "n1",
+					"updated_at": "2026-12-13T00:01:00Z",
+					"repository": map[string]any{"full_name": "acme/web"},
+					"subject": map[string]any{
+						"type": "Issue",
+						"url":  "https://api.github.com/repos/acme/web/issues/55",
+					},
+				},
+			})
+
+		case "/repos/acme/web/issues/55":
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{
+				"number":   55,
+				"title":    "From notification",
+				"html_url": "https://github.com/acme/web/issues/55",
+				"state":    "open",
+				"user":     map[string]any{"login": "alex"},
+				"labels":   []map[string]any{{"name": "agent"}},
+			})
+
+		case "/repos/acme/web/issues/55/events":
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"event": "labeled", "actor": map[string]any{"login": "alex"}, "label": map[string]any{"name": "agent"}},
+			})
+
+		case "/search/issues":
+			mu.Lock()
+			searchCalls++
+			mu.Unlock()
+			// Exhaust search bucket on first call; subsequent calls must be skipped until reset.
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", "4102444800")
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{}})
+
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:             ":memory:",
+		NoAuth:             true,
+		GitHubMode:         "poll",
+		GitHubQueries:      []string{"repo:acme/web is:issue"},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "tok",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Phase 1: baseline + exhausts search budget.
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Phase 2: /notifications delivers issue #55 (and sets X-Poll-Interval: 60), search skipped due to rate budget.
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Phase 3: both /notifications (X-Poll-Interval) and /search/issues (rate reset) are skipped.
+	mu.Lock()
+	phase = 3
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	nc, sc, lm := notifCalls, searchCalls, lastModSeen
+	mu.Unlock()
+	if nc != 2 {
+		t.Fatalf("expected X-Poll-Interval to limit /notifications to 2 calls, got %d", nc)
+	}
+	if sc != 1 {
+		t.Fatalf("expected search rate budget to limit /search/issues to 1 call, got %d", sc)
+	}
+	if !lm {
+		t.Fatal("expected If-Modified-Since header on second /notifications call")
+	}
+	msgs, _ := srv.db.Read(ctx, 0)
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 events (opened + labeled) from notification, got %d", len(msgs))
+	}
+}

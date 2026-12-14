@@ -1,0 +1,116 @@
+exec python3 $HARNESS case.py
+-- case.py --
+import http.server, threading
+
+# Single-process in-daemon polling via `server = "local"` (no `wireway serve`, no port!).
+state_flag = {"phase": 1}
+
+class FakeGH(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.headers.get("Authorization") != "Bearer gh_local_tok":
+            self.send_response(401)
+            self.end_headers()
+            return
+        body = b"[]"
+        if self.path == "/notifications":
+            body = b"[]"
+        elif self.path.startswith("/search/issues"):
+            items = []
+            if state_flag["phase"] >= 2:
+                items.extend([
+                    {
+                        "number": 9,
+                        "title": "Mine",
+                        "html_url": "https://github.com/acme/web/issues/9",
+                        "repository_url": "https://api.github.com/repos/acme/web",
+                        "state": "open",
+                        "user": {"login": "stranger"},
+                        "labels": [{"name": "agent"}],
+                    },
+                    {
+                        "number": 10,
+                        "title": "Not mine",
+                        "html_url": "https://github.com/acme/web/issues/10",
+                        "repository_url": "https://api.github.com/repos/acme/web",
+                        "state": "open",
+                        "user": {"login": "stranger"},
+                        "labels": [{"name": "agent"}],
+                    },
+                ])
+            body = json.dumps({"items": items}).encode()
+        elif self.path.startswith("/repos/acme/web/issues/9/events"):
+            body = json.dumps([
+                {"event": "labeled", "actor": {"login": "alex"}, "label": {"name": "agent"}}
+            ]).encode()
+        elif self.path.startswith("/repos/acme/web/issues/10/events"):
+            body = json.dumps([
+                {"event": "labeled", "actor": {"login": "stranger"}, "label": {"name": "agent"}}
+            ]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+gh_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGH)
+gh_port = gh_srv.server_address[1]
+threading.Thread(target=gh_srv.serve_forever, daemon=True).start()
+
+try:
+    os.environ["GITHUB_TOKEN"] = "gh_local_tok"
+    (config / "config.toml").write_text(
+        f'path = "{os.environ["PATH"]}"\nserver = "local"\n[identities]\ngithub = "alex"\n'
+    )
+    (config / "serve.toml").write_text(
+        f'''[github]
+api_url = "http://127.0.0.1:{gh_port}"
+interval = "150ms"
+queries = ["repo:acme/web is:issue label:agent"]
+'''
+    )
+    # Trigger uses the same shared-repo protection as implement-github.toml: actor.name is me.
+    add(
+        "github.issue.labeled",
+        cmd="echo polled:{number}:{actor.name}",
+        extra='match = { repo = "acme/web", label = "agent", "actor.name" = { is = "me" } }',
+        name="polled",
+    )
+    start()
+    wait(lambda: js("status")["stream"] == "polling")
+    assert not js("status")["red"]
+
+    # Wait for baseline poll, then expose issues #9 (labeled by alex) and #10 (labeled by stranger).
+    time.sleep(0.3)
+    state_flag["phase"] = 2
+    done = finished(1)
+    assert len(done) == 1 and output(done[0]) == "polled:9:alex\n", (done, output(done[0]))
+
+    # Restart daemon: persisted delivery IDs + cursor must prevent duplicate runs!
+    stop()
+    start()
+    wait(lambda: js("status")["stream"] == "polling")
+    time.sleep(0.35)
+    assert len(jobs()) == 1, jobs()
+
+    # Verify follow-pr respects ~/.config/wireway/reviewers when present.
+    checkout, _ = example_checkout("implement-github")
+    cli("check")
+    (config / "reviewers").write_text("# trusted teammates\nalice\nbob\n")
+    script(
+        "gh",
+        """case "$1 $2" in
+"pr list") echo 130 ;;
+"repo view") echo acme/web ;;
+"pr view") echo 2025-01-01T00:00:00Z ;;
+esac""",
+    )
+    wt = home / "wt/web/rev-check"
+    git("worktree", "add", "-b", "rev-check", wt, "origin/main", cwd=checkout)
+    cli("run", "--dir", wt, "--thread", "rev-check", "--", config / "bin/follow-pr")
+    rev_subs = [s for s in subs() if s["type"] == "github.pull_request.review"]
+    assert len(rev_subs) == 1 and rev_subs[0]["match"]["review.author"] == ["alice", "bob"], rev_subs
+finally:
+    stop()
+    gh_srv.shutdown()

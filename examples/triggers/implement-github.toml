@@ -1,5 +1,5 @@
 on = "github.issue.labeled"
-match = { repo = "acme/web", label = "agent" }
+match = { repo = "acme/web", label = "agent", "actor.name" = { is = "me" } }
 dir = "~/wt/web/issue-{number}"
 ensure = "~/.config/wireway/bin/create-worktree ~/code/web issue-{number} {dir}"
 thread = "{repo}#{number}"

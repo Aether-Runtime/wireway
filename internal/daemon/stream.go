@@ -6,16 +6,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"wireway/event"
+	"wireway/internal/serve"
 )
 
-func (d *Daemon) configureStream(server, token string) {
-	streamID := fmt.Sprintf("%x", sha256.Sum256([]byte(server+"\x00"+token)))
+func (d *Daemon) configureStream(server, token, localHash string) {
+	streamID := fmt.Sprintf("%x", sha256.Sum256([]byte(server+"\x00"+token+"\x00"+localHash)))
 	if d.streamKey == streamID {
 		return
 	}
@@ -25,14 +27,49 @@ func (d *Daemon) configureStream(server, token string) {
 		d.stopStream = nil
 	}
 	if server == "" {
-		d.stream = "local"
+		d.stream = "offline"
 		return
 	}
 	cursorKey := fmt.Sprintf("seq:%x", sha256.Sum256([]byte(server)))
 	ctx, cancel := context.WithCancel(d.ctx)
 	d.stopStream = cancel
+	if server == "local" {
+		d.stream = "polling"
+		d.tasks.Go(func() { d.connectLocal(ctx, cursorKey) })
+		return
+	}
 	d.stream = "connecting"
 	d.tasks.Go(func() { d.connect(ctx, server, token, cursorKey) })
+}
+
+func (d *Daemon) connectLocal(ctx context.Context, key string) {
+	backoff := 500 * time.Millisecond
+	const maxBackoff = 30 * time.Second
+	for ctx.Err() == nil {
+		srv, err := serve.OpenLocal(ctx)
+		if err != nil {
+			d.setStreamStatus(ctx, "error: "+err.Error())
+		} else {
+			d.setStreamStatus(ctx, "polling")
+			backoff = 500 * time.Millisecond
+			d.mu.Lock()
+			rawCursor := d.db.Get(key)
+			d.mu.Unlock()
+			cursor, _ := strconv.ParseInt(rawCursor, 10, 64)
+			_ = srv.StreamLocal(ctx, cursor, func(m event.Message) error {
+				return d.receive(ctx, key, m)
+			})
+			srv.Close()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < maxBackoff {
+			backoff = min(backoff*2, maxBackoff)
+		}
+	}
 }
 
 func (d *Daemon) connect(ctx context.Context, server, token, key string) {

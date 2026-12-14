@@ -29,10 +29,34 @@ bin="$HOME/.config/wireway/bin"
 merged=github.pull_request.merged
 closed=github.pull_request.closed
 
+# Optional: put one trusted GitHub handle per line in ~/.config/wireway/reviewers
+# to only react to PR reviews from listed reviewers on shared repositories.
+review_filter=""
+reviewers_file="$HOME/.config/wireway/reviewers"
+if [ -f "$reviewers_file" ]; then
+  list=""
+  while IFS= read -r handle; do
+    handle=$(printf '%s' "$handle" | tr -d ' \t\r')
+    case "$handle" in
+      ''|'#'*) continue ;;
+    esac
+    if [ -n "$list" ]; then
+      list="$list,"
+    fi
+    list="$list\"$handle\""
+  done < "$reviewers_file"
+  if [ -n "$list" ]; then
+    review_filter="review.author=[$list]"
+  fi
+fi
+
 if [ -n "$open_pr" ]; then
-  for event in github.pull_request.review github.check.failed; do
-    subscribe "$event" --until "$merged" --until "$closed" -- "$bin/agent-turn" '{thread}'
-  done
+  if [ -n "$review_filter" ]; then
+    subscribe github.pull_request.review --match "$review_filter" --until "$merged" --until "$closed" -- "$bin/agent-turn" '{thread}'
+  else
+    subscribe github.pull_request.review --until "$merged" --until "$closed" -- "$bin/agent-turn" '{thread}'
+  fi
+  subscribe github.check.failed --until "$merged" --until "$closed" -- "$bin/agent-turn" '{thread}'
 fi
 
 cleanup="$bin/remove-worktree-if-safe"
