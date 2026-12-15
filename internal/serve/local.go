@@ -86,25 +86,6 @@ func ResolveGitHubTokenFor(apiURL, extraPath string) (string, string) {
 	return "", ""
 }
 
-func ResolveGitHubLogin() string {
-	return ResolveGitHubLoginFor("", "")
-}
-
-func ResolveGitHubLoginFor(apiURL, extraPath string) string {
-	args := []string{"api"}
-	if host := ghHostname(apiURL); host != "" {
-		args = append(args, "--hostname", host)
-	}
-	args = append(args, "user", "--jq", ".login")
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, lookupGH(extraPath), args...).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
 // ResolveLinearAPIKey reads the Linear API key from LINEAR_API_KEY.
 func ResolveLinearAPIKey() (string, string) {
 	if key := strings.TrimSpace(os.Getenv("LINEAR_API_KEY")); key != "" {

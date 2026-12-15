@@ -171,7 +171,7 @@ type Server struct {
 	linearMode   string
 	linearSecret string
 	linearApp    string
-	pollers      []sourcePoller
+	pollers      []*pollRunner
 
 	pollMu       sync.Mutex
 	pollErrs     map[string]error
@@ -256,12 +256,12 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	ghAPI := githubAPI{Token: opts.GitHubToken, Bot: opts.GitHubBot, Base: ghBase, Client: opts.GitHubClient}
-	var pollers []sourcePoller
+	var pollers []*pollRunner
 	if mode == "poll" {
-		pollers = append(pollers, newGitHubPoller(st, ghAPI, opts.GitHubQueries, events, interval))
+		pollers = append(pollers, newPollRunner(newGitHubPoller(st, ghAPI, opts.GitHubQueries, events), interval))
 	}
 	if linMode == "poll" {
-		pollers = append(pollers, newLinearPoller(st, linBase, opts.LinearAPIKey, opts.LinearApp, opts.LinearClient, opts.LinearFilter, linEvents, linInterval))
+		pollers = append(pollers, newPollRunner(newLinearPoller(st, linBase, opts.LinearAPIKey, opts.LinearApp, opts.LinearClient, opts.LinearFilter, linEvents), linInterval))
 	}
 	return &Server{
 		db:           st,
@@ -291,7 +291,7 @@ func (s *Server) PollOnce(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (s *Server) pollerNamed(name string) sourcePoller {
+func (s *Server) pollerNamed(name string) *pollRunner {
 	for _, p := range s.pollers {
 		if p.Name() == name {
 			return p
@@ -377,8 +377,10 @@ func (s *Server) writeBanner(out io.Writer, listenAddr, displayURL, ghSource, gh
 		fmt.Fprintf(out, "connect host: wireway login --server %s --token <token>\n", displayURL)
 	}
 	if s.githubMode == "poll" {
-		if gh, ok := s.pollerNamed("github").(*githubPoller); ok {
-			fmt.Fprintf(out, "github mode: poll (interval=%s, queries=%d)\n", gh.interval, len(gh.queries))
+		if r := s.pollerNamed("github"); r != nil {
+			if gh, ok := r.poller.(*githubPoller); ok {
+				fmt.Fprintf(out, "github mode: poll (interval=%s, queries=%d)\n", r.interval, len(gh.queries))
+			}
 		}
 	} else if showSecrets {
 		fmt.Fprintf(out, "github webhook: %s/webhooks/github (secret: %s)\n", displayURL, s.githubSecret)
@@ -395,7 +397,7 @@ func (s *Server) writeBanner(out io.Writer, listenAddr, displayURL, ghSource, gh
 	}
 	if s.linearMode == "poll" {
 		if lin := s.pollerNamed("linear"); lin != nil {
-			fmt.Fprintf(out, "linear mode: poll (interval=%s)\n", lin.Interval())
+			fmt.Fprintf(out, "linear mode: poll (interval=%s)\n", lin.interval)
 		}
 	} else if showSecrets {
 		fmt.Fprintf(out, "linear webhook: %s/webhooks/linear (secret: %s)\n", displayURL, s.linearSecret)

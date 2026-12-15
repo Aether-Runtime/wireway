@@ -483,9 +483,6 @@ exit 1
 	if tok != "ghe_token_123" || src != "gh auth token --hostname github.corp.com" {
 		t.Fatalf("got (%q, %q), want GHE token", tok, src)
 	}
-	if login := ResolveGitHubLoginFor("https://github.corp.com/api/v3", ""); login != "corp-alice" {
-		t.Fatalf("got login %q, want corp-alice", login)
-	}
 	tok, src = ResolveGitHubTokenFor("", "")
 	if tok != "dotcom_token_456" || src != "gh auth token" {
 		t.Fatalf("got (%q, %q), want dotcom token", tok, src)

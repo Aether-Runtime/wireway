@@ -65,19 +65,76 @@ func (a githubAPI) get(ctx context.Context, path string, out any) error {
 
 type sourcePoller interface {
 	Name() string
-	Interval() time.Duration
-	Run(ctx context.Context)
-	Tick(ctx context.Context)
 	PollOnce(ctx context.Context) error
-	SetOnStatus(fn func(error))
+}
+
+type pollRunner struct {
+	poller   sourcePoller
+	interval time.Duration
+
+	mu       sync.Mutex
+	lastErr  string
+	onStatus func(error)
+}
+
+func newPollRunner(p sourcePoller, interval time.Duration) *pollRunner {
+	return &pollRunner{poller: p, interval: interval}
+}
+
+func (r *pollRunner) Name() string                       { return r.poller.Name() }
+func (r *pollRunner) PollOnce(ctx context.Context) error { return r.poller.PollOnce(ctx) }
+
+func (r *pollRunner) SetOnStatus(fn func(error)) {
+	r.mu.Lock()
+	r.onStatus = fn
+	r.mu.Unlock()
+}
+
+func (r *pollRunner) Run(ctx context.Context) {
+	r.Tick(ctx)
+	ticker := time.NewTicker(r.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.Tick(ctx)
+		}
+	}
+}
+
+func (r *pollRunner) Tick(ctx context.Context) {
+	err := r.poller.PollOnce(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	r.mu.Lock()
+	prev := r.lastErr
+	cb := r.onStatus
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	r.lastErr = msg
+	r.mu.Unlock()
+	if msg != prev {
+		if msg != "" {
+			fmt.Fprintf(os.Stderr, "wireway: %s poll error: %s\n", r.poller.Name(), msg)
+		} else {
+			fmt.Fprintf(os.Stderr, "wireway: %s poll recovered\n", r.poller.Name())
+		}
+	}
+	if cb != nil {
+		cb(err)
+	}
 }
 
 type githubPoller struct {
-	db       *store
-	api      githubAPI
-	queries  []string
-	events   map[string]bool
-	interval time.Duration
+	db      *store
+	api     githubAPI
+	queries []string
+	events  map[string]bool
 
 	mu              sync.Mutex
 	etags           map[string]string
@@ -85,24 +142,12 @@ type githubPoller struct {
 	rateReset       map[string]time.Time
 	nextNotifPoll   time.Time
 	notifNotAllowed bool
-	lastErr         string
-	onStatus        func(error)
 }
 
-func (p *githubPoller) Name() string            { return "github" }
-func (p *githubPoller) Interval() time.Duration { return p.interval }
-func (p *githubPoller) Run(ctx context.Context) { p.run(ctx) }
-func (p *githubPoller) Tick(ctx context.Context) {
-	p.tick(ctx)
-}
+func (p *githubPoller) Name() string                       { return "github" }
 func (p *githubPoller) PollOnce(ctx context.Context) error { return p.pollOnce(ctx) }
-func (p *githubPoller) SetOnStatus(fn func(error)) {
-	p.mu.Lock()
-	p.onStatus = fn
-	p.mu.Unlock()
-}
 
-func newGitHubPoller(db *store, api githubAPI, queries, events []string, interval time.Duration) *githubPoller {
+func newGitHubPoller(db *store, api githubAPI, queries, events []string) *githubPoller {
 	ev := make(map[string]bool, len(events))
 	for _, name := range events {
 		ev[name] = true
@@ -112,50 +157,9 @@ func newGitHubPoller(db *store, api githubAPI, queries, events []string, interva
 		api:          api,
 		queries:      queries,
 		events:       ev,
-		interval:     interval,
 		etags:        map[string]string{},
 		lastModified: map[string]string{},
 		rateReset:    map[string]time.Time{},
-	}
-}
-
-func (p *githubPoller) run(ctx context.Context) {
-	p.tick(ctx)
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			p.tick(ctx)
-		}
-	}
-}
-
-func (p *githubPoller) tick(ctx context.Context) {
-	err := p.pollOnce(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	p.mu.Lock()
-	prev := p.lastErr
-	cb := p.onStatus
-	msg := ""
-	if err != nil {
-		msg = err.Error()
-	}
-	p.lastErr = msg
-	p.mu.Unlock()
-	if msg != prev {
-		if msg != "" {
-			fmt.Fprintf(os.Stderr, "wireway: github poll error: %s\n", msg)
-		} else {
-			fmt.Fprintf(os.Stderr, "wireway: github poll recovered\n")
-		}
-	}
-	if cb != nil {
-		cb(err)
 	}
 }
 

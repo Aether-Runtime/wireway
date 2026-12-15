@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -108,22 +107,19 @@ func defaultLinearFilter() map[string]any {
 }
 
 type linearPoller struct {
-	db       *store
-	apiURL   string
-	apiKey   string
-	appID    string
-	client   *http.Client
-	filter   map[string]any
-	events   map[string]bool
-	interval time.Duration
+	db     *store
+	apiURL string
+	apiKey string
+	appID  string
+	client *http.Client
+	filter map[string]any
+	events map[string]bool
 
 	mu        sync.Mutex
 	rateReset time.Time
-	lastErr   string
-	onStatus  func(error)
 }
 
-func newLinearPoller(db *store, apiURL, apiKey, appID string, client *http.Client, filter map[string]any, events []string, interval time.Duration) *linearPoller {
+func newLinearPoller(db *store, apiURL, apiKey, appID string, client *http.Client, filter map[string]any, events []string) *linearPoller {
 	ev := make(map[string]bool, len(events))
 	for _, name := range events {
 		ev[name] = true
@@ -132,75 +128,24 @@ func newLinearPoller(db *store, apiURL, apiKey, appID string, client *http.Clien
 		filter = defaultLinearFilter()
 	}
 	return &linearPoller{
-		db:       db,
-		apiURL:   apiURL,
-		apiKey:   apiKey,
-		appID:    appID,
-		client:   client,
-		filter:   filter,
-		events:   ev,
-		interval: interval,
+		db:     db,
+		apiURL: apiURL,
+		apiKey: apiKey,
+		appID:  appID,
+		client: client,
+		filter: filter,
+		events: ev,
 	}
 }
 
-func (p *linearPoller) Name() string            { return "linear" }
-func (p *linearPoller) Interval() time.Duration { return p.interval }
-func (p *linearPoller) Run(ctx context.Context) { p.run(ctx) }
-func (p *linearPoller) Tick(ctx context.Context) {
-	p.tick(ctx)
-}
+func (p *linearPoller) Name() string                       { return "linear" }
 func (p *linearPoller) PollOnce(ctx context.Context) error { return p.pollOnce(ctx) }
-func (p *linearPoller) SetOnStatus(fn func(error)) {
-	p.mu.Lock()
-	p.onStatus = fn
-	p.mu.Unlock()
-}
 
 func (p *linearPoller) httpClient() *http.Client {
 	if p.client != nil {
 		return p.client
 	}
 	return defaultLinearClient
-}
-
-func (p *linearPoller) run(ctx context.Context) {
-	p.tick(ctx)
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			p.tick(ctx)
-		}
-	}
-}
-
-func (p *linearPoller) tick(ctx context.Context) {
-	err := p.pollOnce(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	p.mu.Lock()
-	prev := p.lastErr
-	cb := p.onStatus
-	msg := ""
-	if err != nil {
-		msg = err.Error()
-	}
-	p.lastErr = msg
-	p.mu.Unlock()
-	if msg != prev {
-		if msg != "" {
-			fmt.Fprintf(os.Stderr, "wireway: linear poll error: %s\n", msg)
-		} else {
-			fmt.Fprintf(os.Stderr, "wireway: linear poll recovered\n")
-		}
-	}
-	if cb != nil {
-		cb(err)
-	}
 }
 
 type linearGQLRequest struct {

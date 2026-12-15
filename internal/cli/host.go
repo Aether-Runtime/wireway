@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/internal/config"
-	"github.com/Aether-Runtime/wireway/internal/serve"
 )
 
 const systemdUnit = `[Unit]
@@ -69,17 +68,6 @@ func prepareHost() error {
 		return err
 	}
 	cfg.Path = os.Getenv("PATH")
-	if cfg.Server == "" {
-		fileCfg, _ := serve.LoadConfig(serveConfigPath(), false)
-		if tok, _ := serve.ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, cfg.Path); tok != "" {
-			cfg.Server = "local"
-			if cfg.Identities["github"] == "" {
-				if login := serve.ResolveGitHubLoginFor(fileCfg.GitHub.APIURL, cfg.Path); login != "" {
-					cfg.Identities["github"] = login
-				}
-			}
-		}
-	}
 	if err := cfg.Save(); err != nil {
 		return err
 	}

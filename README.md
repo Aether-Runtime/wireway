@@ -11,7 +11,18 @@ brew install Aether-Runtime/tap/wireway
 wireway daemon install
 ```
 
-On a fresh host with `gh` logged in, `wireway daemon install` installs the background service (`launchd` on macOS, `systemd` on Linux), sets `server = "local"` for in-process GitHub polling, and records your GitHub handle under `[identities]`. (The Homebrew formula also installs the `ww` symlink.)
+`wireway daemon install` installs and starts the background service (`launchd` on macOS, `systemd` on Linux) and records your `PATH`. (The Homebrew formula also installs the `ww` symlink.)
+
+Configure local polling and your worktree root in `~/.config/wireway/config.toml`:
+
+```toml
+# ~/.config/wireway/config.toml
+server = "local"
+roots = ["~/wt"]
+
+[identities]
+github = "you"
+```
 
 Add a repo-scoped query to `~/.config/wireway/serve.toml` (see [examples/serve.toml](examples/serve.toml); Linear polling works the same way with `LINEAR_API_KEY` and a `[linear]` block using Linear's native GraphQL `IssueFilter`):
 
@@ -42,7 +53,7 @@ cp -R "$ex/bin" "$ex/prompts" ~/.config/wireway/
 mkdir -p ~/wt/web
 ```
 
-Add `~/wt` to `roots` in `~/.config/wireway/config.toml`, then save `~/.config/wireway/triggers/implement-github.toml`:
+Then save `~/.config/wireway/triggers/implement-github.toml`:
 
 ```toml
 # ~/.config/wireway/triggers/implement-github.toml
