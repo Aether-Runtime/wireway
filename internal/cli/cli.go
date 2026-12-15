@@ -35,7 +35,7 @@ const usage = `wireway — run commands when events happen
   wireway login [--server URL] [--token TOKEN]
   wireway connect github|linear
   wireway hook create NAME                           wireway hook github OWNER/REPO
-  wireway token github [--repo OWNER/NAME]
+  wireway token github [--repo OWNER/NAME]           wireway version
 
 Use --json before the command separator for machine-readable output.`
 

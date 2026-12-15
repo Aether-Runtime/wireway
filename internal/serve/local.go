@@ -6,11 +6,13 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/check"
 	"github.com/Aether-Runtime/wireway/internal/match"
 	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
@@ -43,6 +45,24 @@ func ghHostname(apiURL string) string {
 	return host
 }
 
+func lookupGH() string {
+	if p, err := exec.LookPath("gh"); err == nil {
+		return p
+	}
+	if cfg, err := check.Read(); err == nil && cfg.Path != "" {
+		for _, dir := range filepath.SplitList(cfg.Path) {
+			if dir == "" {
+				continue
+			}
+			cand := filepath.Join(dir, "gh")
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
+				return cand
+			}
+		}
+	}
+	return "gh"
+}
+
 func ResolveGitHubToken() (string, string) {
 	return ResolveGitHubTokenFor("")
 }
@@ -59,7 +79,7 @@ func ResolveGitHubTokenFor(apiURL string) (string, string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "gh", args...).Output()
+	out, err := exec.CommandContext(ctx, lookupGH(), args...).Output()
 	if err != nil {
 		return "", ""
 	}
@@ -81,7 +101,7 @@ func ResolveGitHubLoginFor(apiURL string) string {
 	args = append(args, "user", "--jq", ".login")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "gh", args...).Output()
+	out, err := exec.CommandContext(ctx, lookupGH(), args...).Output()
 	if err != nil {
 		return ""
 	}

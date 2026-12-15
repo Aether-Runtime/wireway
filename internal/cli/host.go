@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/Aether-Runtime/wireway/internal/check"
@@ -17,6 +18,7 @@ const systemdUnit = `[Unit]
 Description=Wireway daemon
 
 [Service]
+Environment="PATH=%s"
 ExecStart=%q daemon
 Restart=on-failure
 
@@ -30,6 +32,11 @@ const launchdPlist = `<?xml version="1.0" encoding="UTF-8"?>
     <key>Label</key><string>org.wireway.daemon</string>
     <key>ProgramArguments</key>
     <array><string>%s</string><string>daemon</string></array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key><string>%s</string>
+    </dict>
+    <key>StandardErrorPath</key><string>%s</string>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
 </dict>
@@ -79,7 +86,31 @@ func prepareHost() error {
 	if err := os.MkdirAll(check.ConfigDir()+"/triggers", 0700); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(check.State(), 0700); err != nil {
+		return err
+	}
 	return os.MkdirAll(filepath.Join(os.Getenv("HOME"), "wireway"), 0700)
+}
+
+// stableExecutable returns a non-versioned PATH entry (such as
+// /opt/homebrew/bin/wireway) when it points to the same binary as exe, so
+// package-manager upgrades do not break an installed launchd/systemd unit.
+func stableExecutable(exe string) string {
+	exeInfo, err := os.Stat(exe)
+	if err != nil {
+		return exe
+	}
+	base := filepath.Base(exe)
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, base)
+		if candInfo, err := os.Stat(cand); err == nil && os.SameFile(exeInfo, candInfo) {
+			return cand
+		}
+	}
+	return exe
 }
 
 func runServiceCommand(name string, args ...string) error {
@@ -96,17 +127,21 @@ func install(path string) error {
 	if err != nil {
 		return err
 	}
+	exe = stableExecutable(exe)
 	if err := prepareHost(); err != nil {
 		return err
 	}
+	envPath := os.Getenv("PATH")
 	if runtime.GOOS == "darwin" {
-		plist := fmt.Sprintf(launchdPlist, html.EscapeString(exe))
+		logPath := filepath.Join(check.State(), "daemon.log")
+		plist := fmt.Sprintf(launchdPlist, html.EscapeString(exe), html.EscapeString(envPath), html.EscapeString(logPath))
 		if err := check.Write(path, []byte(plist)); err != nil {
 			return err
 		}
 		return bootstrapLaunchd(path)
 	}
-	if err := check.Write(path, []byte(fmt.Sprintf(systemdUnit, exe))); err != nil {
+	escapedPath := strings.ReplaceAll(envPath, `"`, `\"`)
+	if err := check.Write(path, []byte(fmt.Sprintf(systemdUnit, escapedPath, exe))); err != nil {
 		return err
 	}
 	if err := runServiceCommand("systemctl", "--user", "daemon-reload"); err != nil {
@@ -142,12 +177,13 @@ func bootstrapLaunchd(path string) error {
 func uninstall(path string) error {
 	var err error
 	if runtime.GOOS == "darwin" {
-		err = runServiceCommand("launchctl", "bootout", launchDomain()+"/org.wireway.daemon")
+		_ = exec.Command("launchctl", "bootout", launchDomain()+"/org.wireway.daemon").Run()
 	} else {
 		err = runServiceCommand("systemctl", "--user", "disable", "--now", "wireway.service")
 	}
-	if err != nil {
-		return err
+	rmErr := os.Remove(path)
+	if rmErr != nil && !os.IsNotExist(rmErr) {
+		return rmErr
 	}
-	return os.Remove(path)
+	return err
 }
