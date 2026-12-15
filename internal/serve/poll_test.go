@@ -883,3 +883,144 @@ func TestBaselineIgnoresAlreadyMergedPRFromNotifications(t *testing.T) {
 		t.Fatalf("expected already-merged PR not to be tracked, got %v", tracked)
 	}
 }
+
+func TestLabelScopedRelabelAndDeletedPRPruning(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	phase := 1
+
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		p := phase
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/notifications":
+			json.NewEncoder(w).Encode([]any{})
+		case "/search/issues":
+			q := r.URL.Query().Get("q")
+			if strings.Contains(q, "is:pr") {
+				if p == 1 {
+					json.NewEncoder(w).Encode(map[string]any{
+						"items": []map[string]any{{
+							"number":         50,
+							"title":          "Vanishing PR",
+							"html_url":       "https://github.com/acme/web/pull/50",
+							"repository_url": "https://api.github.com/repos/acme/web",
+							"state":          "open",
+							"user":           map[string]any{"login": "alex"},
+							"pull_request":   map[string]any{},
+						}},
+					})
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+				return
+			}
+			// Label-scoped query (`repo:acme/web is:issue label:agent`):
+			// Phase 1: baseline with issue #7 already labeled (event 1001).
+			// Phase 2: comment added (updated_at changes, same event 1001) -> must NOT fire.
+			// Phase 3: unlabeled (disappears from label:agent search results!).
+			// Phase 4: re-labeled (reappears with new updated_at and event 1002) -> MUST fire once!
+			if p == 3 {
+				json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+				return
+			}
+			updated := map[int]string{
+				1: "2026-12-14T00:00:00Z",
+				2: "2026-12-14T00:05:00Z",
+				4: "2026-12-14T00:10:00Z",
+			}[p]
+			json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"number":         7,
+					"title":          "Label scoped issue",
+					"html_url":       "https://github.com/acme/web/issues/7",
+					"repository_url": "https://api.github.com/repos/acme/web",
+					"state":          "open",
+					"updated_at":     updated,
+					"user":           map[string]any{"login": "alex"},
+					"labels":         []map[string]any{{"name": "agent"}},
+				}},
+			})
+		case "/repos/acme/web/issues/7/events":
+			evs := []map[string]any{
+				{"id": 1001, "event": "labeled", "actor": map[string]any{"login": "alex"}, "label": map[string]any{"name": "agent"}},
+			}
+			if p >= 4 {
+				evs = append(evs, map[string]any{
+					"id": 1002, "event": "labeled", "actor": map[string]any{"login": "alex"}, "label": map[string]any{"name": "agent"},
+				})
+			}
+			json.NewEncoder(w).Encode(evs)
+		case "/repos/acme/web/pulls/50":
+			if p >= 2 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{
+				"number":   50,
+				"title":    "Vanishing PR",
+				"state":    "open",
+				"user":     map[string]any{"login": "alex"},
+				"head":     map[string]any{"ref": "ww-50", "sha": "abc", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				"base":     map[string]any{"ref": "main", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				"html_url": "https://github.com/acme/web/pull/50",
+			})
+		case "/repos/acme/web/pulls/50/reviews", "/repos/acme/web/issues/50/comments":
+			json.NewEncoder(w).Encode([]any{})
+		case "/repos/acme/web/commits/abc/check-runs":
+			json.NewEncoder(w).Encode(map[string]any{"check_runs": []any{}})
+		case "/repos/acme/web/commits/abc/status":
+			json.NewEncoder(w).Encode(map[string]any{"statuses": []any{}})
+		case "/repos/acme/web/commits/abc/check-suites":
+			json.NewEncoder(w).Encode(map[string]any{"check_suites": []any{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:     ":memory:",
+		NoAuth:     true,
+		GitHubMode: "poll",
+		GitHubQueries: []string{
+			"repo:acme/web is:pr author:@me",
+			"repo:acme/web is:issue label:agent",
+		},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "tok",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	for nextPhase := 1; nextPhase <= 4; nextPhase++ {
+		mu.Lock()
+		phase = nextPhase
+		mu.Unlock()
+		if err := srv.PollOnce(ctx); err != nil {
+			t.Fatalf("phase %d unexpected error: %v", nextPhase, err)
+		}
+	}
+
+	// PR #50 returned 404 in phase 2 and must have been pruned cleanly.
+	tracked, _ := srv.db.listPollState(ctx, "pr")
+	if len(tracked) != 0 {
+		t.Fatalf("expected 404 PR to be pruned, got %v", tracked)
+	}
+
+	// Issue #7 must have emitted exactly 1 github.issue.labeled (for event 1002 in phase 4, NOT baseline or comment).
+	msgs, _ := srv.db.Read(ctx, 0)
+	if len(msgs) != 1 {
+		t.Fatalf("expected exactly 1 relabel event, got %d", len(msgs))
+	}
+	var ev event.Event
+	_ = event.DecodeJSON(msgs[0].Event, &ev)
+	if ev.Type != "github.issue.labeled" || ev.Data["label"] != "agent" {
+		t.Fatalf("unexpected event: %+v", ev)
+	}
+}

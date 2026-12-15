@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -101,6 +102,7 @@ type ghSearchItem struct {
 	URL           string           `json:"html_url"`
 	RepositoryURL string           `json:"repository_url"`
 	State         string           `json:"state"`
+	UpdatedAt     string           `json:"updated_at"`
 	Draft         bool             `json:"draft"`
 	User          ghUser           `json:"user"`
 	Labels        []ghLabel        `json:"labels"`
@@ -189,7 +191,22 @@ type ghStatusResponse struct {
 }
 
 type issueSnapshot struct {
-	Labels []string `json:"labels"`
+	Labels        []string         `json:"labels"`
+	UpdatedAt     string           `json:"updated_at,omitempty"`
+	LabelEventIDs map[string]int64 `json:"label_event_ids,omitempty"`
+}
+
+type apiStatusError struct {
+	Path    string
+	Status  int
+	Message string
+}
+
+func (e *apiStatusError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("github api %s: status %d: %s", e.Path, e.Status, e.Message)
+	}
+	return fmt.Sprintf("github api %s: status %d", e.Path, e.Status)
 }
 
 type prSnapshot struct {
@@ -268,10 +285,7 @@ func (p *githubPoller) getConditional(ctx context.Context, path string, out any)
 			Message string `json:"message"`
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&ghErr)
-		if ghErr.Message != "" {
-			return false, fmt.Errorf("github api %s: status 403: %s", path, ghErr.Message)
-		}
-		return false, fmt.Errorf("github api %s: status 403", path)
+		return false, &apiStatusError{Path: path, Status: resp.StatusCode, Message: ghErr.Message}
 	}
 	if resp.StatusCode == http.StatusNotFound && path == "/notifications" {
 		p.mu.Lock()
@@ -280,7 +294,7 @@ func (p *githubPoller) getConditional(ctx context.Context, path string, out any)
 		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("github api %s: status %d", path, resp.StatusCode)
+		return false, &apiStatusError{Path: path, Status: resp.StatusCode}
 	}
 	if next := resp.Header.Get("ETag"); next != "" {
 		p.mu.Lock()
@@ -499,15 +513,30 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 	if exists {
 		_ = json.Unmarshal([]byte(raw), &prev)
 	}
+	if prev.LabelEventIDs == nil {
+		prev.LabelEventIDs = map[string]int64{}
+	}
 
 	save := func() error {
-		b, err := json.Marshal(issueSnapshot{Labels: labels})
+		b, err := json.Marshal(issueSnapshot{
+			Labels:        labels,
+			UpdatedAt:     item.UpdatedAt,
+			LabelEventIDs: prev.LabelEventIDs,
+		})
 		if err != nil {
 			return err
 		}
 		return p.db.setPollState(ctx, "issue", key, string(b))
 	}
 	if baseline {
+		if len(labels) > 0 {
+			eventsByLabel := p.labelEvents(ctx, repo, item.Number)
+			for _, label := range labels {
+				if id := eventsByLabel[label].eventID; id > prev.LabelEventIDs[label] {
+					prev.LabelEventIDs[label] = id
+				}
+			}
+		}
 		return save()
 	}
 
@@ -528,18 +557,25 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 		}
 	}
 
-	var added []string
+	hasNewLabel := false
 	for _, label := range labels {
 		if !slices.Contains(prev.Labels, label) {
-			added = append(added, label)
+			hasNewLabel = true
+			break
 		}
 	}
-	if len(added) > 0 {
+	updatedChanged := item.UpdatedAt != "" && item.UpdatedAt != prev.UpdatedAt
+	if len(labels) > 0 && (hasNewLabel || updatedChanged) {
 		eventsByLabel := p.labelEvents(ctx, repo, item.Number)
-		for _, label := range added {
+		for _, label := range labels {
+			info := eventsByLabel[label]
+			newlyAdded := !slices.Contains(prev.Labels, label)
+			relabeled := info.eventID > 0 && info.eventID > prev.LabelEventIDs[label]
+			if !newlyAdded && !relabeled {
+				continue
+			}
 			fields := ghIt.issueFields()
 			fields["label"] = label
-			info := eventsByLabel[label]
 			actor := info.actor
 			if actor == "" {
 				actor = item.User.Login
@@ -547,6 +583,7 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 			deliveryID := "poll:issue:labeled:" + key + ":" + label
 			if info.eventID > 0 {
 				deliveryID = fmt.Sprintf("%s:%d", deliveryID, info.eventID)
+				prev.LabelEventIDs[label] = info.eventID
 			}
 			ev := event.New("github.issue.labeled", subject, fields)
 			if err := p.emit(ctx, repo, deliveryID, ev, actor); err != nil {
@@ -701,6 +738,10 @@ func (p *githubPoller) pollTrackedPR(ctx context.Context, key string, snap prSna
 	var pr ghPRDetail
 	modified, err := p.getConditional(ctx, prPath, &pr)
 	if err != nil {
+		var statusErr *apiStatusError
+		if errors.As(err, &statusErr) && (statusErr.Status == http.StatusNotFound || statusErr.Status == http.StatusGone) {
+			return p.db.deletePollState(ctx, "pr", key)
+		}
 		return err
 	}
 	var baseRepo ghRepo

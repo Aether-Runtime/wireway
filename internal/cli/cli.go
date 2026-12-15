@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -15,6 +16,16 @@ import (
 )
 
 var Version = "dev"
+
+func versionString() string {
+	if Version != "dev" {
+		return Version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return strings.TrimPrefix(info.Main.Version, "v")
+	}
+	return Version
+}
 
 const usage = `wireway — run commands when events happen
 
@@ -55,7 +66,7 @@ func Main(argv []string) int {
 	case "help", "-h", "--help":
 		return opt.show(usage)
 	case "version", "-v", "--version":
-		return opt.show(Version)
+		return opt.show(versionString())
 	case "daemon":
 		return opt.daemon(args)
 	case "serve":
