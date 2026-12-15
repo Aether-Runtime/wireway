@@ -170,7 +170,14 @@ func (o options) hookGitHub(client hosted.Client, repo string) int {
 	if err != nil {
 		return o.fail(1, err)
 	}
-	cmd := exec.CommandContext(ctx, "gh", "api", "repos/"+repo+"/hooks", "--method", "POST", "--input", "-")
+	ghArgs := []string{"api"}
+	if fileCfg, err := serve.LoadConfig("", false); err == nil {
+		if host := serve.GitHubHostname(fileCfg.GitHub.APIURL); host != "" {
+			ghArgs = append(ghArgs, "--hostname", host)
+		}
+	}
+	ghArgs = append(ghArgs, "repos/"+repo+"/hooks", "--method", "POST", "--input", "-")
+	cmd := exec.CommandContext(ctx, "gh", ghArgs...)
 	cmd.Stdin = bytes.NewReader(payload)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

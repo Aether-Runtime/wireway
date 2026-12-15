@@ -11,6 +11,15 @@ import (
 	"github.com/Aether-Runtime/wireway/event"
 )
 
+var defaultGitHubClient = &http.Client{Timeout: 20 * time.Second}
+
+func (a githubAPI) httpClient() *http.Client {
+	if a.Client != nil {
+		return a.Client
+	}
+	return defaultGitHubClient
+}
+
 type githubAPI struct {
 	Token  string
 	Bot    string
@@ -317,10 +326,7 @@ func (a githubAPI) get(ctx context.Context, path string, out any) error {
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	client := a.Client
-	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
-	}
+	client := a.httpClient()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return err

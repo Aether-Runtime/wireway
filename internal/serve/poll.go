@@ -118,9 +118,15 @@ type ghPRDetail struct {
 }
 
 type ghIssueEvent struct {
+	ID    int64   `json:"id"`
 	Event string  `json:"event"`
 	Actor ghUser  `json:"actor"`
 	Label ghLabel `json:"label"`
+}
+
+type labelEventInfo struct {
+	actor   string
+	eventID int64
 }
 
 type ghReviewItem struct {
@@ -218,10 +224,7 @@ func (p *githubPoller) getConditional(ctx context.Context, path string, out any)
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	client := p.api.Client
-	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
-	}
+	client := p.api.httpClient()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return false, err
@@ -248,13 +251,27 @@ func (p *githubPoller) getConditional(ctx context.Context, path string, out any)
 	if resp.StatusCode == http.StatusNotModified {
 		return false, nil
 	}
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return false, nil
+	}
+	if resp.StatusCode == http.StatusForbidden {
 		if path == "/notifications" {
 			p.mu.Lock()
 			p.notifNotAllowed = true
 			p.mu.Unlock()
+			return false, nil
 		}
-		return false, nil
+		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return false, nil
+		}
+		var ghErr struct {
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&ghErr)
+		if ghErr.Message != "" {
+			return false, fmt.Errorf("github api %s: status 403: %s", path, ghErr.Message)
+		}
+		return false, fmt.Errorf("github api %s: status 403", path)
 	}
 	if resp.StatusCode == http.StatusNotFound && path == "/notifications" {
 		p.mu.Lock()
@@ -518,16 +535,21 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 		}
 	}
 	if len(added) > 0 {
-		actors := p.labelActors(ctx, repo, item.Number)
+		eventsByLabel := p.labelEvents(ctx, repo, item.Number)
 		for _, label := range added {
 			fields := ghIt.issueFields()
 			fields["label"] = label
-			actor := actors[label]
+			info := eventsByLabel[label]
+			actor := info.actor
 			if actor == "" {
 				actor = item.User.Login
 			}
+			deliveryID := "poll:issue:labeled:" + key + ":" + label
+			if info.eventID > 0 {
+				deliveryID = fmt.Sprintf("%s:%d", deliveryID, info.eventID)
+			}
 			ev := event.New("github.issue.labeled", subject, fields)
-			if err := p.emit(ctx, repo, "poll:issue:labeled:"+key+":"+label, ev, actor); err != nil {
+			if err := p.emit(ctx, repo, deliveryID, ev, actor); err != nil {
 				return err
 			}
 		}
@@ -535,19 +557,19 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 	return save()
 }
 
-func (p *githubPoller) labelActors(ctx context.Context, repo string, number int) map[string]string {
+func (p *githubPoller) labelEvents(ctx context.Context, repo string, number int) map[string]labelEventInfo {
 	var events []ghIssueEvent
 	path := fmt.Sprintf("/repos/%s/issues/%d/events?per_page=100", repo, number)
 	if _, err := p.getConditional(ctx, path, &events); err != nil {
 		return nil
 	}
-	actors := map[string]string{}
+	byLabel := map[string]labelEventInfo{}
 	for _, ev := range events {
-		if ev.Event == "labeled" && ev.Label.Name != "" && ev.Actor.Login != "" {
-			actors[ev.Label.Name] = ev.Actor.Login
+		if ev.Event == "labeled" && ev.Label.Name != "" {
+			byLabel[ev.Label.Name] = labelEventInfo{actor: ev.Actor.Login, eventID: ev.ID}
 		}
 	}
-	return actors
+	return byLabel
 }
 
 func (p *githubPoller) handleDiscoveredPR(ctx context.Context, repo string, number int, baseline bool) error {
@@ -575,7 +597,7 @@ func (p *githubPoller) handleDiscoveredPR(ctx context.Context, repo string, numb
 		if baseRepo.Full == "" {
 			baseRepo.Full = repo
 		}
-		fields := pr.ghItem.prFields(baseRepo)
+		fields := pr.prFields(baseRepo)
 		fields["base"] = pr.Base.Ref
 		subject := fmt.Sprintf("github:%s#%d", repo, number)
 		ev := event.New("github.pull_request.opened", subject, fields)
@@ -664,7 +686,7 @@ func (p *githubPoller) pollTrackedPR(ctx context.Context, key string, snap prSna
 		if baseRepo.Full == "" {
 			baseRepo.Full = snap.Repo
 		}
-		prFields = pr.ghItem.prFields(baseRepo)
+		prFields = pr.prFields(baseRepo)
 		prFields["base"] = pr.Base.Ref
 		subject := fmt.Sprintf("github:%s#%d", snap.Repo, snap.Number)
 
@@ -719,7 +741,7 @@ func (p *githubPoller) pollTrackedPR(ctx context.Context, key string, snap prSna
 		if b.Full == "" {
 			b.Full = snap.Repo
 		}
-		prFields = full.ghItem.prFields(b)
+		prFields = full.prFields(b)
 		prFields["base"] = full.Base.Ref
 		return prFields, nil
 	}

@@ -20,6 +20,12 @@ var DefaultLocalQueries = []string{
 	"is:issue assignee:@me",
 }
 
+// GitHubHostname returns the non-default hostname for GitHub Enterprise Server
+// derived from apiURL (or GITHUB_API_URL / GH_HOST), or "" for github.com.
+func GitHubHostname(apiURL string) string {
+	return ghHostname(apiURL)
+}
+
 func ghHostname(apiURL string) string {
 	base := normalizeGitHubAPIURL(apiURL)
 	if base == "" {
@@ -228,9 +234,10 @@ func parsePollQuery(q string) parsedPollQuery {
 		valLower := strings.ToLower(val)
 		switch key {
 		case "is", "type":
-			if valLower == "issue" {
+			switch valLower {
+			case "issue":
 				pq.isIssue = true
-			} else if valLower == "pr" {
+			case "pr":
 				pq.isPR = true
 			}
 		case "repo":

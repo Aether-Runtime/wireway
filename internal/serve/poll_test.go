@@ -704,3 +704,124 @@ func TestPollerReportsStatusErrorAndRecovery(t *testing.T) {
 		t.Fatalf("unexpected poll statuses: %v", statuses)
 	}
 }
+
+func TestPollerSurfacesSAML403AndAllowsRelabeling(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	phase := 1
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		p := phase
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/notifications" {
+			json.NewEncoder(w).Encode([]any{})
+			return
+		}
+		if p == 1 {
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]string{"message": "Resource protected by organization SAML enforcement"})
+			return
+		}
+		switch r.URL.Path {
+		case "/search/issues":
+			if p == 2 {
+				json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+				return
+			}
+			labels := []map[string]any{}
+			if p == 3 || p == 5 {
+				labels = []map[string]any{{"name": "agent"}}
+			}
+			json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"number":         7,
+					"title":          "Retryable issue",
+					"html_url":       "https://github.com/acme/web/issues/7",
+					"repository_url": "https://api.github.com/repos/acme/web",
+					"state":          "open",
+					"user":           map[string]any{"login": "alex"},
+					"labels":         labels,
+				}},
+			})
+		case "/repos/acme/web/issues/7/events":
+			evs := []map[string]any{
+				{"id": 1001, "event": "labeled", "actor": map[string]any{"login": "alex"}, "label": map[string]any{"name": "agent"}},
+			}
+			if p >= 5 {
+				evs = append(evs, map[string]any{
+					"id": 1002, "event": "labeled", "actor": map[string]any{"login": "alex"}, "label": map[string]any{"name": "agent"},
+				})
+			}
+			json.NewEncoder(w).Encode(evs)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:             ":memory:",
+		NoAuth:             true,
+		GitHubMode:         "poll",
+		GitHubQueries:      []string{"repo:acme/web is:issue"},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "tok",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Phase 1: SAML 403 must surface an error rather than being silently ignored.
+	err = srv.PollOnce(ctx)
+	if err == nil || !strings.Contains(err.Error(), "SAML enforcement") {
+		t.Fatalf("expected SAML 403 error, got %v", err)
+	}
+
+	// Phase 2: clean empty baseline after SAML error resolves.
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Phase 3: issue #7 labeled (event id 1001) -> emits opened + labeled.
+	mu.Lock()
+	phase = 3
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Phase 4: label removed.
+	mu.Lock()
+	phase = 4
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Phase 5: label re-added (event id 1002) -> emits a second github.issue.labeled event!
+	mu.Lock()
+	phase = 5
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, _ := srv.db.Read(ctx, 0)
+	labeledCount := 0
+	for _, m := range msgs {
+		var ev event.Event
+		_ = event.DecodeJSON(m.Event, &ev)
+		if ev.Type == "github.issue.labeled" {
+			labeledCount++
+		}
+	}
+	if labeledCount != 2 {
+		t.Fatalf("expected 2 github.issue.labeled events after re-label, got %d", labeledCount)
+	}
+}
