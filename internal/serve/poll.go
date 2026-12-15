@@ -17,6 +17,15 @@ import (
 	"github.com/Aether-Runtime/wireway/event"
 )
 
+type sourcePoller interface {
+	Name() string
+	Interval() time.Duration
+	Run(ctx context.Context)
+	Tick(ctx context.Context)
+	PollOnce(ctx context.Context) error
+	SetOnStatus(fn func(error))
+}
+
 type githubPoller struct {
 	db       *store
 	api      githubAPI
@@ -32,6 +41,19 @@ type githubPoller struct {
 	notifNotAllowed bool
 	lastErr         string
 	onStatus        func(error)
+}
+
+func (p *githubPoller) Name() string            { return "github" }
+func (p *githubPoller) Interval() time.Duration { return p.interval }
+func (p *githubPoller) Run(ctx context.Context) { p.run(ctx) }
+func (p *githubPoller) Tick(ctx context.Context) {
+	p.tick(ctx)
+}
+func (p *githubPoller) PollOnce(ctx context.Context) error { return p.pollOnce(ctx) }
+func (p *githubPoller) SetOnStatus(fn func(error)) {
+	p.mu.Lock()
+	p.onStatus = fn
+	p.mu.Unlock()
 }
 
 func newGitHubPoller(db *store, api githubAPI, queries, events []string, interval time.Duration) *githubPoller {

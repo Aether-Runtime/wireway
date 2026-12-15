@@ -43,7 +43,7 @@ const usage = `wireway — run commands when events happen
   wireway events [--on TYPE] [--follow]              wireway events replay|schema ID_OR_TYPE
   wireway daemon [install|uninstall]
   wireway serve [--config PATH] [--listen ADDR] [--public-url URL] [--db PATH]
-                [--token TOKEN] [--no-auth] [--poll-github QUERY]
+                [--token TOKEN] [--no-auth] [--poll-github QUERY] [--poll-linear]
   wireway serve credentials [--config PATH] [--db PATH]
   wireway login [--server URL] [--token TOKEN]
   wireway connect github|linear
@@ -207,6 +207,14 @@ func (o options) serve(args []string) int {
 		}
 		pollInterval = d
 	}
+	var linPollInterval time.Duration
+	if fileCfg.Linear.Interval != "" {
+		d, err := time.ParseDuration(fileCfg.Linear.Interval)
+		if err != nil || d <= 0 {
+			return o.fail(1, "invalid linear.interval in serve config")
+		}
+		linPollInterval = d
+	}
 	queries := fileCfg.GitHub.Queries
 	if flagQueries := o.flags["poll-github"]; len(flagQueries) > 0 {
 		queries = flagQueries
@@ -215,11 +223,16 @@ func (o options) serve(args []string) int {
 	if len(o.flags["poll-github"]) > 0 && mode == "" {
 		mode = "poll"
 	}
+	linMode := fileCfg.Linear.Mode
+	if o.has("poll-linear") && linMode == "" {
+		linMode = "poll"
+	}
 	extraPath := ""
 	if cfg, err := check.Read(); err == nil {
 		extraPath = cfg.Path
 	}
 	ghToken, ghSource := serve.ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, extraPath)
+	linKey, linSource := serve.ResolveLinearAPIKey()
 	opts := serve.Options{
 		Listen:             pick("listen", "WIREWAY_LISTEN", fileCfg.Listen),
 		PublicURL:          pick("public-url", "WIREWAY_PUBLIC_URL", fileCfg.PublicURL),
@@ -235,6 +248,13 @@ func (o options) serve(args []string) int {
 		GitHubTokenSource:  ghSource,
 		GitHubBot:          pick("", "GITHUB_BOT", fileCfg.GitHub.Bot),
 		GitHubBase:         fileCfg.GitHub.APIURL,
+		LinearMode:         linMode,
+		LinearEvents:       fileCfg.Linear.Events,
+		LinearFilter:       fileCfg.Linear.Filter,
+		LinearPollInterval: linPollInterval,
+		LinearAPIKey:       linKey,
+		LinearAPIKeySource: linSource,
+		LinearBase:         fileCfg.Linear.APIURL,
 		LinearSecret:       os.Getenv("LINEAR_WEBHOOK_SECRET"),
 		LinearApp:          pick("", "LINEAR_APP_ID", fileCfg.Linear.AppID),
 	}

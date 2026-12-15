@@ -5,3 +5,11 @@ queries = [
   "repo:acme/web is:pr author:@me",
   "repo:acme/web is:issue label:agent",
 ]
+
+# Optional: poll Linear alongside GitHub (requires LINEAR_API_KEY)
+# [linear]
+# mode = "poll"
+# interval = "30s"
+# [linear.filter]
+# team = { key = { eq = "ENG" } }
+# labels = { name = { eq = "agent" } }

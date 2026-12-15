@@ -105,65 +105,141 @@ func ResolveGitHubLoginFor(apiURL, extraPath string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// ResolveLinearAPIKey reads the Linear API key from LINEAR_API_KEY.
+func ResolveLinearAPIKey() (string, string) {
+	if key := strings.TrimSpace(os.Getenv("LINEAR_API_KEY")); key != "" {
+		return key, "LINEAR_API_KEY"
+	}
+	return "", ""
+}
+
 // OpenLocal opens the event server in-process (no TCP listener) using the
-// provided serve.toml path (when present), defaulting to GitHub poll mode
-// via GITHUB_TOKEN or `gh auth token`.
+// provided serve.toml path (when present), enabling polling for any configured
+// or authenticated source (GitHub via GITHUB_TOKEN / `gh auth token`, Linear
+// via LINEAR_API_KEY).
 func OpenLocal(ctx context.Context, configPath, defaultDBPath, extraPath string) (*Server, error) {
 	fileCfg, err := LoadConfig(configPath, false)
 	if err != nil {
 		return nil, err
 	}
-	var interval time.Duration
+	var ghInterval time.Duration
 	if fileCfg.GitHub.Interval != "" {
-		interval, err = time.ParseDuration(fileCfg.GitHub.Interval)
-		if err != nil || interval <= 0 {
+		ghInterval, err = time.ParseDuration(fileCfg.GitHub.Interval)
+		if err != nil || ghInterval <= 0 {
 			return nil, fmt.Errorf("invalid github.interval in serve.toml")
 		}
 	}
-	queries := fileCfg.GitHub.Queries
-	if len(queries) == 0 {
-		queries = DefaultLocalQueries
+	var linInterval time.Duration
+	if fileCfg.Linear.Interval != "" {
+		linInterval, err = time.ParseDuration(fileCfg.Linear.Interval)
+		if err != nil || linInterval <= 0 {
+			return nil, fmt.Errorf("invalid linear.interval in serve.toml")
+		}
 	}
 	dbPath := fileCfg.DB
 	if dbPath == "" {
 		dbPath = defaultDBPath
 	}
 	ghToken, ghSource := ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, extraPath)
+	linKey, linSource := ResolveLinearAPIKey()
+
+	ghPoll := fileCfg.GitHub.Mode == "poll" ||
+		(fileCfg.GitHub.Mode == "" && (ghToken != "" || len(fileCfg.GitHub.Queries) > 0))
+	linPoll := fileCfg.Linear.Mode == "poll" ||
+		(fileCfg.Linear.Mode == "" && (linKey != "" || len(fileCfg.Linear.Filter) > 0))
+
+	if !ghPoll && !linPoll {
+		return nil, fmt.Errorf("local poll mode requires GITHUB_TOKEN / `gh auth login`, or LINEAR_API_KEY")
+	}
+
+	ghMode := "webhook"
+	var ghQueries []string
+	if ghPoll {
+		ghMode = "poll"
+		ghQueries = fileCfg.GitHub.Queries
+		if len(ghQueries) == 0 {
+			ghQueries = DefaultLocalQueries
+		}
+	}
+
+	linMode := "webhook"
+	if linPoll {
+		linMode = "poll"
+	}
+
 	bot := os.Getenv("GITHUB_BOT")
 	if bot == "" {
 		bot = fileCfg.GitHub.Bot
 	}
+	linApp := os.Getenv("LINEAR_APP_ID")
+	if linApp == "" {
+		linApp = fileCfg.Linear.AppID
+	}
 	return Open(ctx, Options{
 		NoAuth:             true,
 		DBPath:             dbPath,
-		GitHubMode:         "poll",
+		GitHubMode:         ghMode,
 		GitHubEvents:       fileCfg.GitHub.Events,
-		GitHubQueries:      queries,
-		GitHubPollInterval: interval,
+		GitHubQueries:      ghQueries,
+		GitHubPollInterval: ghInterval,
 		GitHubToken:        ghToken,
 		GitHubTokenSource:  ghSource,
 		GitHubBot:          bot,
 		GitHubBase:         fileCfg.GitHub.APIURL,
+		LinearMode:         linMode,
+		LinearEvents:       fileCfg.Linear.Events,
+		LinearFilter:       fileCfg.Linear.Filter,
+		LinearPollInterval: linInterval,
+		LinearAPIKey:       linKey,
+		LinearAPIKeySource: linSource,
+		LinearBase:         fileCfg.Linear.APIURL,
+		LinearApp:          linApp,
 	})
 }
 
-// OnPollStatus registers a callback invoked after each poll cycle with nil on
-// success or the first error encountered during that cycle.
+// OnPollStatus registers a callback invoked after any poller ticks with nil
+// when all active pollers are healthy, or a combined error when any fails.
 func (s *Server) OnPollStatus(fn func(error)) {
-	if s.poller == nil {
-		return
+	s.pollMu.Lock()
+	s.pollStatusFn = fn
+	s.pollMu.Unlock()
+	for _, p := range s.pollers {
+		name := p.Name()
+		p.SetOnStatus(func(err error) {
+			s.pollMu.Lock()
+			if err != nil {
+				s.pollErrs[name] = err
+			} else {
+				delete(s.pollErrs, name)
+			}
+			cb := s.pollStatusFn
+			var combined error
+			if len(s.pollErrs) > 0 {
+				names := make([]string, 0, len(s.pollErrs))
+				for k := range s.pollErrs {
+					names = append(names, k)
+				}
+				slices.Sort(names)
+				parts := make([]string, 0, len(names))
+				for _, k := range names {
+					parts = append(parts, s.pollErrs[k].Error())
+				}
+				combined = fmt.Errorf("%s", strings.Join(parts, "; "))
+			}
+			s.pollMu.Unlock()
+			if cb != nil {
+				cb(combined)
+			}
+		})
 	}
-	s.poller.mu.Lock()
-	s.poller.onStatus = fn
-	s.poller.mu.Unlock()
 }
 
-// StreamLocal runs the poller and streams normalized event messages in-process
-// using the same sequence/gap protocol as GET /v1/stream?after=<cursor>.
+// StreamLocal runs all active pollers and streams normalized event messages
+// in-process using the same sequence/gap protocol as GET /v1/stream?after=<cursor>.
 func (s *Server) StreamLocal(ctx context.Context, after int64, emit func(event.Message) error) error {
 	go s.db.Maintain(ctx)
-	if s.poller != nil {
-		go s.poller.run(ctx)
+	for _, p := range s.pollers {
+		go p.Run(ctx)
 	}
 	floor, err := s.db.StreamFloor(ctx)
 	if err != nil {

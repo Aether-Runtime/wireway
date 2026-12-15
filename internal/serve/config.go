@@ -21,7 +21,12 @@ type GitHubConfig struct {
 }
 
 type LinearConfig struct {
-	AppID string `toml:"app_id"`
+	Mode     string         `toml:"mode"`
+	APIURL   string         `toml:"api_url"`
+	Interval string         `toml:"interval"`
+	AppID    string         `toml:"app_id"`
+	Events   []string       `toml:"events"`
+	Filter   map[string]any `toml:"filter"`
 }
 
 type FileConfig struct {
@@ -86,6 +91,39 @@ func validateGitHubConfig(mode string, events []string, interval time.Duration, 
 		}
 	}
 	return nil
+}
+
+func validateLinearConfig(mode string, events []string, interval time.Duration, hasKey bool) error {
+	switch mode {
+	case "", "webhook", "poll":
+	default:
+		return fmt.Errorf("invalid linear mode %q (expected \"webhook\" or \"poll\")", mode)
+	}
+	for _, ev := range events {
+		if !slices.Contains(linearEvents, ev) {
+			return fmt.Errorf("unsupported linear event %q", ev)
+		}
+	}
+	if mode == "poll" {
+		if !hasKey {
+			return fmt.Errorf("linear poll mode requires LINEAR_API_KEY")
+		}
+		if interval <= 0 {
+			return fmt.Errorf("invalid linear poll interval")
+		}
+	}
+	return nil
+}
+
+func normalizeLinearAPIURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" {
+		return strings.TrimRight(raw, "/")
+	}
+	if env := strings.TrimSpace(os.Getenv("LINEAR_API_URL")); env != "" {
+		return strings.TrimRight(env, "/")
+	}
+	return "https://api.linear.app/graphql"
 }
 
 func normalizeGitHubAPIURL(raw string) string {

@@ -13,7 +13,7 @@ wireway daemon install
 
 On a fresh host with `gh` logged in, `wireway daemon install` installs the background service (`launchd` on macOS, `systemd` on Linux), sets `server = "local"` for in-process GitHub polling, and records your GitHub handle under `[identities]`. (The Homebrew formula also installs the `ww` symlink.)
 
-Add a repo-scoped query to `~/.config/wireway/serve.toml` (see [examples/serve.toml](examples/serve.toml)):
+Add a repo-scoped query to `~/.config/wireway/serve.toml` (see [examples/serve.toml](examples/serve.toml); Linear polling works the same way with `LINEAR_API_KEY` and a `[linear]` block using Linear's native GraphQL `IssueFilter`):
 
 ```toml
 # ~/.config/wireway/serve.toml
@@ -24,6 +24,14 @@ queries = [
   "repo:you/web is:pr author:@me",
   "repo:you/web is:issue label:agent",
 ]
+
+# Optional: poll Linear in the same daemon (requires LINEAR_API_KEY)
+# [linear]
+# mode = "poll"
+# interval = "30s"
+# [linear.filter]
+# team = { key = { eq = "ENG" } }
+# labels = { name = { eq = "agent" } }
 ```
 
 And install the bundled example helpers and three-block lifecycle file (Homebrew installs `examples/` under `$(brew --prefix wireway)/share/wireway/examples`):
@@ -89,7 +97,7 @@ Existing open issues and PRs are baselined on the first poll without firing, and
 
 ## Faster delivery (webhooks & hosted relay)
 
-Poll mode uses zero open ports and needs no repository admin access. When you want sub-second webhook delivery, Linear webhooks, or generic HTTP hooks, switch `server` to either a self-hosted `wireway serve` instance or the hosted relay — triggers and commands stay identical.
+Poll mode works for both GitHub and Linear with zero open ports and no workspace/repository admin access. When you want sub-second webhook delivery or generic HTTP hooks, switch `server` to either a self-hosted `wireway serve` instance or the hosted relay — triggers and commands stay identical.
 
 ### Self-hosted webhooks (same binary, SQLite)
 

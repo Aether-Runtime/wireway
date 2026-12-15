@@ -1,0 +1,104 @@
+exec python3 $HARNESS case.py
+-- case.py --
+import http.server, threading
+
+# End-to-end local daemon polling against Linear GraphQL (no GitHub token needed!).
+state_flag = {"phase": 1}
+
+class FakeLinear(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        if self.headers.get("Authorization") != "lin_api_e2e":
+            self.send_response(401)
+            self.end_headers()
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        _ = self.rfile.read(length)
+        nodes = []
+        if state_flag["phase"] >= 2:
+            nodes.append({
+                "id": "lin-45",
+                "identifier": "ENG-45",
+                "title": "Add retry backoff",
+                "description": "Use exponential backoff",
+                "createdAt": "2026-12-10T09:05:00Z",
+                "updatedAt": "2026-12-10T09:05:00Z",
+                "team": {"key": "ENG", "name": "Engineering"},
+                "state": {"type": "unstarted"},
+                "creator": {"id": "u-1", "name": "Alex", "email": "alex@example.org"},
+                "assignee": {"id": "u-1", "name": "Alex", "email": "alex@example.org"},
+                "labels": {"nodes": [{"id": "lbl-1", "name": "agent"}]},
+                "comments": {"nodes": []},
+                "history": {"nodes": [
+                    {
+                        "id": "h-1",
+                        "createdAt": "2026-12-10T09:05:00Z",
+                        "actor": {"id": "u-1", "name": "Alex", "email": "alex@example.org"},
+                        "addedLabelIds": ["lbl-1"],
+                    }
+                ]},
+            })
+        body = json.dumps({
+            "data": {
+                "organization": {"id": "org-e2e"},
+                "issues": {
+                    "nodes": nodes,
+                    "pageInfo": {"hasNextPage": False, "endCursor": ""},
+                },
+            }
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+lin_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeLinear)
+lin_port = lin_srv.server_address[1]
+threading.Thread(target=lin_srv.serve_forever, daemon=True).start()
+
+try:
+    os.environ.pop("GITHUB_TOKEN", None)
+    os.environ["LINEAR_API_KEY"] = "lin_api_e2e"
+    (config / "config.toml").write_text(
+        f'path = "{os.environ["PATH"]}"\nserver = "local"\n[identities]\nlinear = "alex@example.org"\n'
+    )
+    (config / "serve.toml").write_text(
+        f'''[github]
+mode = "webhook"
+
+[linear]
+mode = "poll"
+api_url = "http://127.0.0.1:{lin_port}/graphql"
+interval = "150ms"
+[linear.filter]
+team = {{ key = {{ eq = "ENG" }} }}
+labels = {{ name = {{ eq = "agent" }} }}
+'''
+    )
+    add(
+        "linear.issue.labeled",
+        cmd="echo linear:{identifier}:{label}:{actor.name}",
+        extra='match = { team = "ENG", label = "agent", "actor.name" = { is = "me" } }',
+        name="linear-polled",
+    )
+    start()
+    wait(lambda: js("status")["stream"] == "polling")
+    assert not js("status")["red"]
+
+    # Wait for baseline poll, then expose ENG-45.
+    time.sleep(0.3)
+    state_flag["phase"] = 2
+    done = finished(1)
+    assert len(done) == 1 and output(done[0]) == "linear:ENG-45:agent:alex@example.org\n", (done, output(done[0]))
+
+    # Restart daemon: must not re-fire ENG-45.
+    stop()
+    start()
+    wait(lambda: js("status")["stream"] == "polling")
+    time.sleep(0.35)
+    assert len(jobs()) == 1, jobs()
+finally:
+    stop()
+    lin_srv.shutdown()

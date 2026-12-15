@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -47,6 +48,14 @@ type Options struct {
 	GitHubBot          string
 	GitHubBase         string
 	GitHubClient       *http.Client
+	LinearMode         string
+	LinearEvents       []string
+	LinearFilter       map[string]any
+	LinearPollInterval time.Duration
+	LinearAPIKey       string
+	LinearAPIKeySource string
+	LinearBase         string
+	LinearClient       *http.Client
 	LinearSecret       string
 	LinearApp          string
 	Out                io.Writer
@@ -164,9 +173,14 @@ type Server struct {
 	githubEvents []string
 	github       githubAPI
 	githubSecret string
-	poller       *githubPoller
+	linearMode   string
 	linearSecret string
 	linearApp    string
+	pollers      []sourcePoller
+
+	pollMu       sync.Mutex
+	pollErrs     map[string]error
+	pollStatusFn func(error)
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
@@ -193,6 +207,28 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	if err := validateGitHubConfig(mode, events, interval, opts.GitHubQueries, opts.GitHubToken != "" || opts.GitHubClient != nil); err != nil {
 		return nil, err
 	}
+
+	linMode := opts.LinearMode
+	if linMode == "" {
+		if len(opts.LinearFilter) > 0 {
+			linMode = "poll"
+		} else {
+			linMode = "webhook"
+		}
+	}
+	linEvents := opts.LinearEvents
+	if len(linEvents) == 0 {
+		linEvents = linearEvents
+	}
+	linInterval := opts.LinearPollInterval
+	if linInterval == 0 {
+		linInterval = 30 * time.Second
+	}
+	linBase := normalizeLinearAPIURL(opts.LinearBase)
+	if err := validateLinearConfig(linMode, linEvents, linInterval, opts.LinearAPIKey != "" || opts.LinearClient != nil); err != nil {
+		return nil, err
+	}
+
 	dbPath := opts.DBPath
 	if dbPath == "" {
 		dbPath = "server.db"
@@ -225,9 +261,12 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	ghAPI := githubAPI{Token: opts.GitHubToken, Bot: opts.GitHubBot, Base: ghBase, Client: opts.GitHubClient}
-	var poller *githubPoller
+	var pollers []sourcePoller
 	if mode == "poll" {
-		poller = newGitHubPoller(st, ghAPI, opts.GitHubQueries, events, interval)
+		pollers = append(pollers, newGitHubPoller(st, ghAPI, opts.GitHubQueries, events, interval))
+	}
+	if linMode == "poll" {
+		pollers = append(pollers, newLinearPoller(st, linBase, opts.LinearAPIKey, opts.LinearApp, opts.LinearClient, opts.LinearFilter, linEvents, linInterval))
 	}
 	return &Server{
 		db:           st,
@@ -239,17 +278,31 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		githubEvents: events,
 		github:       ghAPI,
 		githubSecret: ghSecret,
-		poller:       poller,
+		linearMode:   linMode,
 		linearSecret: linSecret,
 		linearApp:    opts.LinearApp,
+		pollers:      pollers,
+		pollErrs:     map[string]error{},
 	}, nil
 }
 
 func (s *Server) PollOnce(ctx context.Context) error {
-	if s.poller == nil {
-		return nil
+	var errs []error
+	for _, p := range s.pollers {
+		if err := p.PollOnce(ctx); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return s.poller.pollOnce(ctx)
+	return errors.Join(errs...)
+}
+
+func (s *Server) pollerNamed(name string) sourcePoller {
+	for _, p := range s.pollers {
+		if p.Name() == name {
+			return p
+		}
+	}
+	return nil
 }
 
 func (s *Server) Close() error { return s.db.Close() }
@@ -267,8 +320,8 @@ func Serve(ctx context.Context, opts Options) error {
 	}
 	defer srv.Close()
 	go srv.db.Maintain(ctx)
-	if srv.poller != nil {
-		go srv.poller.run(ctx)
+	for _, p := range srv.pollers {
+		go p.Run(ctx)
 	}
 
 	addr := opts.Listen
@@ -328,8 +381,10 @@ func (s *Server) writeBanner(out io.Writer, listenAddr, displayURL, ghSource, gh
 	} else {
 		fmt.Fprintf(out, "connect host: wireway login --server %s --token <token>\n", displayURL)
 	}
-	if s.githubMode == "poll" && s.poller != nil {
-		fmt.Fprintf(out, "github mode: poll (interval=%s, queries=%d)\n", s.poller.interval, len(s.poller.queries))
+	if s.githubMode == "poll" {
+		if gh, ok := s.pollerNamed("github").(*githubPoller); ok {
+			fmt.Fprintf(out, "github mode: poll (interval=%s, queries=%d)\n", gh.interval, len(gh.queries))
+		}
 	} else if showSecrets {
 		fmt.Fprintf(out, "github webhook: %s/webhooks/github (secret: %s)\n", displayURL, s.githubSecret)
 	} else {
@@ -343,10 +398,16 @@ func (s *Server) writeBanner(out io.Writer, listenAddr, displayURL, ghSource, gh
 	default:
 		fmt.Fprintf(out, "github api: unauthenticated (set GITHUB_TOKEN or run gh auth login for inline review comments)\n")
 	}
-	if showSecrets {
+	if s.linearMode == "poll" {
+		if lin := s.pollerNamed("linear"); lin != nil {
+			fmt.Fprintf(out, "linear mode: poll (interval=%s)\n", lin.Interval())
+		}
+	} else if showSecrets {
 		fmt.Fprintf(out, "linear webhook: %s/webhooks/linear (secret: %s)\n", displayURL, s.linearSecret)
 	} else {
 		fmt.Fprintf(out, "linear webhook: %s/webhooks/linear\n", displayURL)
+	}
+	if !showSecrets {
 		fmt.Fprintf(out, "run `wireway serve credentials` to show the token and webhook secrets\n")
 	}
 }

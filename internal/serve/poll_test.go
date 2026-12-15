@@ -673,11 +673,11 @@ func TestPollerReportsStatusErrorAndRecovery(t *testing.T) {
 		}
 	})
 
-	srv.poller.tick(ctx)
+	srv.pollerNamed("github").Tick(ctx)
 	mu.Lock()
 	fail = false
 	mu.Unlock()
-	srv.poller.tick(ctx)
+	srv.pollerNamed("github").Tick(ctx)
 
 	if len(statuses) != 2 || !strings.Contains(statuses[0], "500") || statuses[1] != "ok" {
 		t.Fatalf("unexpected poll statuses: %v", statuses)
