@@ -12,10 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/daemon"
 	"github.com/Aether-Runtime/wireway/internal/hosted"
 	"github.com/Aether-Runtime/wireway/internal/serve"
+	ghsource "github.com/Aether-Runtime/wireway/source/github"
 )
 
 func validRemoteArgs(command string, args []string) bool {
@@ -39,7 +40,7 @@ func (o options) remote(command string, args []string) int {
 	if command == "token" && os.Getenv("WIREWAY_SOCKET") != "" {
 		return o.call(daemon.Request{Op: "token", Source: args[0], Params: map[string]string{"repo": o.get("repo")}})
 	}
-	cfg, err := check.Read()
+	cfg, err := config.Read()
 	if err != nil {
 		return o.fail(1, err)
 	}
@@ -49,7 +50,7 @@ func (o options) remote(command string, args []string) int {
 	if cfg.Server == "" || cfg.Server == "local" {
 		return o.fail(1, "webhooks require an HTTP event server; run wireway login --server URL")
 	}
-	client := hosted.Client{Server: cfg.Server, Token: check.Token()}
+	client := hosted.Client{Server: cfg.Server, Token: config.Token()}
 	switch command {
 	case "hook":
 		if args[0] == "github" {
@@ -68,7 +69,7 @@ func (o options) remote(command string, args []string) int {
 	return o.fail(64, usage)
 }
 
-func (o options) login(cfg check.Config) int {
+func (o options) login(cfg config.Config) int {
 	server := strings.TrimRight(o.get("server"), "/")
 	if server == "" {
 		server = cfg.Server
@@ -95,11 +96,11 @@ func (o options) login(cfg check.Config) int {
 			return o.fail(1, err)
 		}
 		if token != "" {
-			if err := check.Write(check.State()+"/token", []byte(token)); err != nil {
+			if err := config.Write(config.State()+"/token", []byte(token)); err != nil {
 				return o.fail(1, err)
 			}
 		} else {
-			_ = os.Remove(check.State() + "/token")
+			_ = os.Remove(config.State() + "/token")
 		}
 		if err := saveServer(); err != nil {
 			return o.fail(1, err)
@@ -116,7 +117,7 @@ func (o options) login(cfg check.Config) int {
 		if err := (hosted.Client{Server: server, Token: token}).CheckAuth(ctx); err != nil {
 			return o.fail(1, err)
 		}
-		if err := check.Write(check.State()+"/token", []byte(token)); err != nil {
+		if err := config.Write(config.State()+"/token", []byte(token)); err != nil {
 			return o.fail(1, err)
 		}
 		if err := saveServer(); err != nil {
@@ -129,7 +130,7 @@ func (o options) login(cfg check.Config) int {
 				return o.fail(1, err)
 			}
 		}
-		return o.signIn(hosted.Client{Server: server, Token: check.Token()}, cfg, "login")
+		return o.signIn(hosted.Client{Server: server, Token: config.Token()}, cfg, "login")
 	}
 }
 
@@ -142,7 +143,7 @@ func (o options) createHook(client hosted.Client, name string) int {
 }
 
 func (o options) hookGitHub(client hosted.Client, repo string) int {
-	if !serve.ValidRepo(repo) {
+	if !ghsource.ValidRepo(repo) {
 		return o.fail(64, "expected OWNER/REPO")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -199,7 +200,7 @@ func (o options) hookGitHub(client hosted.Client, repo string) int {
 	return o.show(cfg.URL)
 }
 
-func (o options) signIn(client hosted.Client, cfg check.Config, action string) int {
+func (o options) signIn(client hosted.Client, cfg config.Config, action string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	challenge, err := client.StartSignIn(ctx, action)
@@ -213,7 +214,7 @@ func (o options) signIn(client hosted.Client, cfg check.Config, action string) i
 		return o.fail(1, err)
 	}
 	if action == "login" {
-		err = check.Write(check.State()+"/token", []byte(auth.Token))
+		err = config.Write(config.State()+"/token", []byte(auth.Token))
 	} else {
 		err = cfg.SetIdentity(action, auth.Identity)
 	}

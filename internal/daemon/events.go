@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/match"
 	"github.com/Aether-Runtime/wireway/internal/render"
 	"github.com/Aether-Runtime/wireway/internal/run"
@@ -160,7 +160,7 @@ func (d *Daemon) finish(j *run.Job, result run.Result) {
 	d.ingest(store.JSON(completed), false)
 }
 
-func output(id, stream string) string { return filepath.Join(check.State(), "runs", id, stream) }
+func output(id, stream string) string { return filepath.Join(config.State(), "runs", id, stream) }
 
 func tail(path string) string {
 	const tailSize = 4096

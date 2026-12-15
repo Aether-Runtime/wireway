@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
+	ghsource "github.com/Aether-Runtime/wireway/source/github"
 )
 
 type GitHubConfig struct {
@@ -78,7 +80,7 @@ func validateGitHubConfig(mode string, events []string, interval time.Duration, 
 		return fmt.Errorf("invalid github mode %q (expected \"webhook\" or \"poll\")", mode)
 	}
 	for _, ev := range events {
-		if !slices.Contains(githubEvents, ev) {
+		if !slices.Contains(ghsource.WebhookEvents, ev) {
 			return fmt.Errorf("unsupported github event %q", ev)
 		}
 	}

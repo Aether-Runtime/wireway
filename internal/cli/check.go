@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,10 +11,12 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/daemon"
 	"github.com/Aether-Runtime/wireway/internal/match"
 	"github.com/Aether-Runtime/wireway/internal/serve"
 	"github.com/Aether-Runtime/wireway/internal/trigger"
+	ghsource "github.com/Aether-Runtime/wireway/source/github"
 )
 
 func (o options) add(args []string) int {
@@ -30,8 +31,8 @@ func (o options) add(args []string) int {
 	if _, problems := trigger.ParseAll(path, data); len(problems) > 0 {
 		return o.fail(1, problems[0])
 	}
-	dest := filepath.Join(check.ConfigDir(), "triggers", filepath.Base(path))
-	if err := check.Write(dest, data); err != nil {
+	dest := filepath.Join(config.ConfigDir(), "triggers", filepath.Base(path))
+	if err := config.Write(dest, data); err != nil {
 		return o.fail(1, err)
 	}
 	if _, err := checkDaemon(true); err != nil && !offline(err) {
@@ -45,20 +46,16 @@ func offline(err error) bool {
 }
 
 func checkDaemon(reload bool) ([]trigger.Problem, error) {
-	conn, err := net.DialTimeout("unix", check.Socket(), 3*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
 	if !reload {
+		conn, err := dialDaemon()
+		if err != nil {
+			return nil, err
+		}
+		conn.Close()
 		return nil, nil
 	}
-	conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if err := json.NewEncoder(conn).Encode(daemon.Request{Op: "reload"}); err != nil {
-		return nil, err
-	}
-	var ack daemon.Frame
-	if err := json.NewDecoder(conn).Decode(&ack); err != nil {
+	ack, err := sendDaemon(daemon.Request{Op: "reload"}, 30*time.Second)
+	if err != nil {
 		return nil, err
 	}
 	if ack.Message != "" {
@@ -76,12 +73,12 @@ func checkDaemon(reload bool) ([]trigger.Problem, error) {
 
 func triggerFiles(paths []string) []string {
 	if len(paths) == 0 {
-		files, _ := filepath.Glob(check.ConfigDir() + "/triggers/*.toml")
+		files, _ := filepath.Glob(config.ConfigDir() + "/triggers/*.toml")
 		return files
 	}
 	var files []string
 	for _, path := range paths {
-		if !check.Exists(path) {
+		if !config.Exists(path) {
 			files = append(files, path)
 			continue
 		}
@@ -91,31 +88,31 @@ func triggerFiles(paths []string) []string {
 	return files
 }
 
-func hostCheck() (check.Config, map[string]string, []trigger.Problem) {
+func hostCheck() (config.Config, map[string]string, []trigger.Problem) {
 	var problems []trigger.Problem
 	report := func(path, level, message string) {
 		problems = append(problems, trigger.Problem{File: path, Line: 1, Level: level, Message: message})
 	}
-	path := check.ConfigDir() + "/config.toml"
-	cfg, err := check.Read()
+	path := config.ConfigDir() + "/config.toml"
+	cfg, err := config.Read()
 	if err != nil {
 		report(path, "error", err.Error())
 	}
-	for _, message := range cfg.Host() {
+	for _, message := range check.Host(cfg) {
 		report(path, "error", message)
 	}
 	if cfg.Path != os.Getenv("PATH") {
 		report(path, "warning", "path differs from terminal PATH")
 	}
-	secrets, err := check.Secrets()
+	secrets, err := config.Secrets()
 	if err != nil {
-		report(check.ConfigDir()+"/secrets.toml", "error", err.Error())
+		report(config.ConfigDir()+"/secrets.toml", "error", err.Error())
 	}
 	return cfg, secrets, problems
 }
 
 func checkFiles(paths []string, static bool) []trigger.Problem {
-	var cfg check.Config
+	var cfg config.Config
 	var secrets map[string]string
 	var problems []trigger.Problem
 	if !static {
@@ -123,9 +120,9 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 		installed, err := checkDaemon(len(paths) == 0)
 		switch {
 		case offline(err):
-			problems = append(problems, trigger.Problem{File: check.ConfigDir() + "/config.toml", Line: 1, Level: "warning", Message: "daemon is not running"})
+			problems = append(problems, trigger.Problem{File: config.ConfigDir() + "/config.toml", Line: 1, Level: "warning", Message: "daemon is not running"})
 		case err != nil:
-			return append(problems, trigger.Problem{File: check.Socket(), Line: 1, Level: "error", Message: err.Error()})
+			return append(problems, trigger.Problem{File: config.Socket(), Line: 1, Level: "error", Message: err.Error()})
 		case installed != nil:
 			problems = append(problems, installed...)
 			if cfg.Server == "local" {
@@ -151,7 +148,7 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 				continue
 			}
 			allSpecs = append(allSpecs, spec)
-			for _, msg := range cfg.Check(spec, secrets) {
+			for _, msg := range check.Trigger(cfg, spec, secrets) {
 				problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
 			}
 		}
@@ -238,7 +235,7 @@ func checkLocalPollCoverage(specs []trigger.Trigger, fileByTrigger map[string]st
 		if watchesIssueLabeled {
 			for _, label := range matchStrings(spec.Match["label"]) {
 				for _, repo := range repos {
-					if !serve.PollQueriesCoverIssue(queries, repo, label) {
+					if !ghsource.PollQueriesCoverIssue(queries, repo, label) {
 						problems = append(problems, trigger.Problem{
 							File:    file,
 							Line:    1,
@@ -251,7 +248,7 @@ func checkLocalPollCoverage(specs []trigger.Trigger, fileByTrigger map[string]st
 		}
 		if watchesPR {
 			for _, repo := range repos {
-				if !serve.PollQueriesCoverPRs(queries, repo) {
+				if !ghsource.PollQueriesCoverPRs(queries, repo) {
 					problems = append(problems, trigger.Problem{
 						File:    file,
 						Line:    1,

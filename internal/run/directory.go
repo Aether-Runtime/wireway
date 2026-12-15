@@ -5,7 +5,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/render"
 )
 
@@ -54,11 +54,11 @@ func (e *execution) ensureDirectory() string {
 	if !e.validDirectory() {
 		return "bad_dir"
 	}
-	if check.Exists(job.Dir) {
+	if config.Exists(job.Dir) {
 		return ""
 	}
 	if job.Spec.Ensure != "" {
-		if e.auxiliary(job.Root, e.plan.Ensure) != 0 || !check.Exists(job.Dir) {
+		if e.auxiliary(job.Root, e.plan.Ensure) != 0 || !config.Exists(job.Dir) {
 			return "ensure_failed"
 		}
 		return ""

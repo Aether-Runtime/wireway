@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
+	linsource "github.com/Aether-Runtime/wireway/source/linear"
 )
 
 var (
@@ -239,10 +240,10 @@ type linearPolledIssue struct {
 	State struct {
 		Type string `json:"type"`
 	} `json:"state"`
-	Creator  *linearPerson `json:"creator"`
-	Assignee *linearPerson `json:"assignee"`
+	Creator  *linsource.Person `json:"creator"`
+	Assignee *linsource.Person `json:"assignee"`
 	Labels   struct {
-		Nodes []linearLabel `json:"nodes"`
+		Nodes []linsource.Label `json:"nodes"`
 	} `json:"labels"`
 	Comments struct {
 		Nodes []linearPolledComment `json:"nodes"`
@@ -253,18 +254,18 @@ type linearPolledIssue struct {
 }
 
 type linearPolledComment struct {
-	ID        string        `json:"id"`
-	Body      string        `json:"body"`
-	CreatedAt string        `json:"createdAt"`
-	User      *linearPerson `json:"user"`
+	ID        string            `json:"id"`
+	Body      string            `json:"body"`
+	CreatedAt string            `json:"createdAt"`
+	User      *linsource.Person `json:"user"`
 }
 
 type linearPolledHistory struct {
-	ID            string        `json:"id"`
-	CreatedAt     string        `json:"createdAt"`
-	Actor         *linearPerson `json:"actor"`
-	AddedLabelIDs []string      `json:"addedLabelIds"`
-	ToAssigneeID  string        `json:"toAssigneeId"`
+	ID            string            `json:"id"`
+	CreatedAt     string            `json:"createdAt"`
+	Actor         *linsource.Person `json:"actor"`
+	AddedLabelIDs []string          `json:"addedLabelIds"`
+	ToAssigneeID  string            `json:"toAssigneeId"`
 	ToState       *struct {
 		Type string `json:"type"`
 	} `json:"toState"`
@@ -687,12 +688,12 @@ func (p *linearPoller) saveSnapshot(ctx context.Context, issueID string, snap li
 	return p.db.setPollState(ctx, "linear_issue", issueID, string(b))
 }
 
-func (p *linearPoller) actorFor(person *linearPerson) event.Actor {
+func (p *linearPoller) actorFor(person *linsource.Person) event.Actor {
 	if person == nil {
 		return event.Actor{}
 	}
 	return event.Actor{
-		Name: person.identity(),
+		Name: person.Identity(),
 		Self: p.appID != "" && person.ID == p.appID,
 	}
 }
@@ -700,7 +701,7 @@ func (p *linearPoller) actorFor(person *linearPerson) event.Actor {
 func (p *linearPoller) commentEvent(issue linearPolledIssue, c linearPolledComment) event.Event {
 	author := ""
 	if c.User != nil {
-		author = c.User.identity()
+		author = c.User.Identity()
 	}
 	ev := event.New("linear.comment.created", "linear:"+issue.Identifier, event.Data{
 		"identifier": issue.Identifier,
@@ -719,7 +720,7 @@ func (i linearPolledIssue) toIssueEvent(action string) event.Event {
 	team := cmp.Or(i.Team.Key, i.Team.Name)
 	assignee := ""
 	if i.Assignee != nil {
-		assignee = i.Assignee.identity()
+		assignee = i.Assignee.Identity()
 	}
 	return event.New("linear.issue."+action, "linear:"+i.Identifier, event.Data{
 		"identifier":  i.Identifier,

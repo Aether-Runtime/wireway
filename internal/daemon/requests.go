@@ -12,23 +12,29 @@ import (
 )
 
 func (d *Daemon) request(req *Request, stdin io.Reader) Frame {
+	switch req.Op {
+	case "reload":
+		problems := d.reload(true)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		defer d.dispatch()
+		return reply(problems)
+	case "triggers":
+		d.reload(true)
+	case "status", "test", "replay":
+		d.reload(false)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	defer d.dispatch()
 	switch req.Op {
-	case "reload":
-		return reply(d.reload(true))
 	case "triggers":
-		d.reload(true)
 		return d.triggerList()
 	case "status":
-		d.reload(false)
 		return d.status()
 	case "test":
-		d.reload(false)
 		return d.preview(*req)
 	case "replay":
-		d.reload(false)
 		return d.replay(req.ID)
 	case "on":
 		return d.register(*req)

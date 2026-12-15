@@ -1,3 +1,4 @@
+// Package linear normalizes Linear webhook payloads into Wireway events.
 package linear
 
 import (
@@ -9,27 +10,28 @@ import (
 	"github.com/Aether-Runtime/wireway/event"
 )
 
-type person struct{ ID, Name, Email string }
+type Person struct{ ID, Name, Email string }
 
-func (p person) identity() string {
+func (p Person) Identity() string {
 	return cmp.Or(p.Email, p.Name)
 }
 
-type label struct{ ID, Name string }
-type issue struct {
+type Label struct{ ID, Name string }
+
+type Issue struct {
 	Identifier, Title, Description, Body string
 	IssueID, UserID                      string
 	Team                                 struct{ Key, Name string }
-	Labels                               []label
-	Assignee, User                       person
+	Labels                               []Label
+	Assignee, User                       Person
 	State                                struct{ Type string }
 	Issue                                struct{ Identifier, Title string }
 }
 
 type delivery struct {
 	Type, Action, OrganizationID, URL string
-	Actor                             person
-	Data                              issue
+	Actor                             Person
+	Data                              Issue
 	UpdatedFrom                       map[string]json.RawMessage
 }
 
@@ -39,7 +41,7 @@ func Normalize(body []byte, app string) (string, []event.Event, error) {
 		return "", nil, err
 	}
 	events := d.events()
-	actor := event.Actor{Name: d.Actor.identity(), Self: app != "" && d.Actor.ID == app}
+	actor := event.Actor{Name: d.Actor.Identity(), Self: app != "" && d.Actor.ID == app}
 	for i := range events {
 		events[i].Actor = actor
 	}
@@ -51,7 +53,7 @@ func (d delivery) events() []event.Event {
 	case d.Type == "Comment" && d.Action == "create":
 		return []event.Event{d.comment()}
 	case d.Type == "Issue" && d.Action == "create":
-		return []event.Event{d.Data.event("created")}
+		return []event.Event{d.Data.Event("created")}
 	case d.Type == "Issue" && d.Action == "update":
 		return d.changes()
 	}
@@ -61,7 +63,7 @@ func (d delivery) events() []event.Event {
 func (d delivery) comment() event.Event {
 	i := d.Data
 	key := cmp.Or(i.Issue.Identifier, issueKey(d.URL), i.IssueID)
-	author := cmp.Or(i.User.identity(), d.Actor.identity(), i.UserID)
+	author := cmp.Or(i.User.Identity(), d.Actor.Identity(), i.UserID)
 	fields := event.Data{
 		"identifier": key,
 		"issue":      event.Data{"identifier": key, "title": i.Issue.Title},
@@ -80,30 +82,30 @@ func issueKey(link string) string {
 	return key
 }
 
-func (i issue) event(action string) event.Event {
+func (i Issue) Event(action string) event.Event {
 	labels := make([]string, len(i.Labels))
 	for index, label := range i.Labels {
 		labels[index] = label.Name
 	}
-	team := i.Team.Key
-	if team == "" {
-		team = i.Team.Name
-	}
+	team := cmp.Or(i.Team.Key, i.Team.Name)
 	return event.New("linear.issue."+action, "linear:"+i.Identifier, event.Data{
-		"identifier": i.Identifier, "title": i.Title,
-		"description": i.Description, "team": team,
-		"labels": labels, "assignee": i.Assignee.identity(),
+		"identifier":  i.Identifier,
+		"title":       i.Title,
+		"description": i.Description,
+		"team":        team,
+		"labels":      labels,
+		"assignee":    i.Assignee.Identity(),
 	})
 }
 
 func (d delivery) changes() []event.Event {
 	events := d.newLabels()
 	if _, changed := d.UpdatedFrom["assigneeId"]; changed {
-		events = append(events, d.Data.event("assigned"))
+		events = append(events, d.Data.Event("assigned"))
 	}
 	state := d.Data.State.Type
 	if _, changed := d.UpdatedFrom["stateId"]; changed && (state == "completed" || state == "canceled") {
-		events = append(events, d.Data.event("closed"))
+		events = append(events, d.Data.Event("closed"))
 	}
 	return events
 }
@@ -126,7 +128,7 @@ func (d delivery) newLabels() []event.Event {
 		if previous[label.ID] {
 			continue
 		}
-		added := d.Data.event("labeled")
+		added := d.Data.Event("labeled")
 		added.Data["label"] = label.Name
 		events = append(events, added)
 	}

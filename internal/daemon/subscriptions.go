@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/match"
 	"github.com/Aether-Runtime/wireway/internal/render"
 	"github.com/Aether-Runtime/wireway/internal/run"
@@ -221,7 +221,7 @@ func (d *Daemon) deliver(s Subscription, e event.Event, raw []byte, seq int64) (
 	if !match.Type(s.Type, e.Type) {
 		return false
 	}
-	if !check.Exists(s.Dir) {
+	if !config.Exists(s.Dir) {
 		d.db.RemoveSubscription(s.ID)
 		return true
 	}

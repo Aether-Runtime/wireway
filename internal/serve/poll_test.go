@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
+	ghsource "github.com/Aether-Runtime/wireway/source/github"
 )
 
 func TestGitHubPollerLifecycleAndETag(t *testing.T) {
@@ -493,30 +494,30 @@ exit 1
 
 func TestCheckPollCoverage(t *testing.T) {
 	// Default queries miss unassigned issue label trigger, but cover PRs via `is:pr author:@me`.
-	if PollQueriesCoverIssue(DefaultLocalQueries, "acme/web", "agent") {
+	if ghsource.PollQueriesCoverIssue(DefaultLocalQueries, "acme/web", "agent") {
 		t.Fatal("default queries should not cover unassigned issue label")
 	}
-	if !PollQueriesCoverPRs(DefaultLocalQueries, "acme/web") {
+	if !ghsource.PollQueriesCoverPRs(DefaultLocalQueries, "acme/web") {
 		t.Fatal("default queries should cover PRs")
 	}
 
 	// Only an issue query covers implement-github, but not PRs.
 	issueOnly := []string{"repo:acme/web is:issue label:agent"}
-	if !PollQueriesCoverIssue(issueOnly, "acme/web", "agent") {
+	if !ghsource.PollQueriesCoverIssue(issueOnly, "acme/web", "agent") {
 		t.Fatal("issue query should cover acme/web label:agent")
 	}
-	if PollQueriesCoverPRs(issueOnly, "acme/web") {
+	if ghsource.PollQueriesCoverPRs(issueOnly, "acme/web") {
 		t.Fatal("issue-only query should not cover PRs")
 	}
 
 	// Both queries cover both.
 	both := []string{"repo:acme/web is:pr author:@me", "repo:acme/web is:issue label:agent"}
-	if !PollQueriesCoverIssue(both, "acme/web", "agent") || !PollQueriesCoverPRs(both, "acme/web") {
+	if !ghsource.PollQueriesCoverIssue(both, "acme/web", "agent") || !ghsource.PollQueriesCoverPRs(both, "acme/web") {
 		t.Fatal("combined queries should cover both issues and PRs")
 	}
 
 	// Quoted label and org scope both work.
-	if !PollQueriesCoverIssue([]string{`org:acme is:issue label:"needs agent"`}, "acme/web", "needs agent") {
+	if !ghsource.PollQueriesCoverIssue([]string{`org:acme is:issue label:"needs agent"`}, "acme/web", "needs agent") {
 		t.Fatal("quoted org query should cover label with space")
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/daemon"
 	"github.com/Aether-Runtime/wireway/internal/run"
 )
@@ -43,8 +43,31 @@ func (o options) show(v any) int {
 	return 0
 }
 
+func dialDaemon() (net.Conn, error) {
+	return net.DialTimeout("unix", config.Socket(), 3*time.Second)
+}
+
+func sendDaemon(req daemon.Request, timeout time.Duration) (daemon.Frame, error) {
+	conn, err := dialDaemon()
+	if err != nil {
+		return daemon.Frame{}, err
+	}
+	defer conn.Close()
+	if timeout > 0 {
+		conn.SetDeadline(time.Now().Add(timeout))
+	}
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		return daemon.Frame{}, err
+	}
+	var ack daemon.Frame
+	if err := json.NewDecoder(conn).Decode(&ack); err != nil {
+		return daemon.Frame{}, err
+	}
+	return ack, nil
+}
+
 func (o options) call(req daemon.Request) int {
-	conn, err := net.DialTimeout("unix", check.Socket(), 3*time.Second)
+	conn, err := dialDaemon()
 	if err != nil {
 		return o.fail(75, "daemon unavailable: "+err.Error())
 	}
@@ -89,7 +112,7 @@ func cancelOnSignal(id string) func() {
 		case <-done:
 			return
 		case <-signals:
-			client, err := net.DialTimeout("unix", check.Socket(), 3*time.Second)
+			client, err := dialDaemon()
 			if err != nil {
 				return
 			}

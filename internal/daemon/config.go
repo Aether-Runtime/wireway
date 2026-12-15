@@ -10,12 +10,14 @@ import (
 
 	"github.com/Aether-Runtime/wireway/event"
 	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/store"
 	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 func configFingerprint(files []string) string {
 	h := sha256.New()
+	secretsPath := config.ConfigDir() + "/secrets.toml"
 	for _, path := range files {
 		info, err := os.Lstat(path)
 		if err != nil {
@@ -23,7 +25,7 @@ func configFingerprint(files []string) string {
 			continue
 		}
 		fmt.Fprintf(h, "%q %v ", path, info.Mode())
-		if info.Mode()&os.ModeSymlink != 0 && path != check.ConfigDir()+"/secrets.toml" {
+		if info.Mode()&os.ModeSymlink != 0 && path != secretsPath {
 			info, err = os.Stat(path)
 		}
 		if err != nil || !info.Mode().IsRegular() {
@@ -36,53 +38,90 @@ func configFingerprint(files []string) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+type reloadedState struct {
+	fingerprint string
+	cfg         config.Config
+	secrets     map[string]string
+	configError string
+	token       string
+	localHash   string
+	triggers    []trigger.Trigger
+	red         map[string]string
+	invalid     map[string]bool
+	problems    []trigger.Problem
+}
+
+// reload reads config, triggers, and CLI requirements without holding d.mu so
+// slow subprocess checks (e.g. `cli --version`) never block unrelated daemon RPCs.
 func (d *Daemon) reload(force bool) []trigger.Problem {
-	base := check.ConfigDir()
+	d.reloadMu.Lock()
+	defer d.reloadMu.Unlock()
+
+	d.mu.Lock()
+	prevHash := d.configHash
+	local := d.local
+	d.mu.Unlock()
+
+	base := config.ConfigDir()
 	files, _ := filepath.Glob(base + "/triggers/*.toml")
 	localHash := ""
-	if d.local != nil {
-		localHash = d.local.Fingerprint()
+	if local != nil {
+		localHash = local.Fingerprint()
 	}
-	fingerprint := configFingerprint(append(files, base+"/config.toml", base+"/secrets.toml", check.State()+"/token")) + ":" + localHash
-	if !force && fingerprint == d.configHash {
+	fingerprint := configFingerprint(append(files, base+"/config.toml", base+"/secrets.toml", config.State()+"/token")) + ":" + localHash
+	if !force && fingerprint == prevHash {
 		return nil
 	}
-	d.configHash = fingerprint
-	d.loadHost()
-	token := check.Token()
-	problems := d.loadTriggers(files)
+
+	next := loadConfigSnapshot(files, fingerprint, localHash)
+
+	d.mu.Lock()
+	d.configHash = next.fingerprint
+	d.cfg = next.cfg
+	d.secrets = next.secrets
+	d.configError = next.configError
+	d.triggers = next.triggers
+	d.red = next.red
+	d.invalid = next.invalid
 	d.db.Atomic(d.recordRedTriggers)
 	streamLocal := ""
 	if d.cfg.Server == "local" {
-		streamLocal = localHash
+		streamLocal = next.localHash
 	}
-	d.configureStream(d.cfg.Server, token, streamLocal)
-	return problems
+	d.configureStream(d.cfg.Server, next.token, streamLocal)
+	d.mu.Unlock()
+	return next.problems
 }
 
-func (d *Daemon) loadHost() {
-	cfg, err := check.Read()
-	secrets, secretErr := check.Secrets()
-	d.configError = ""
+func loadConfigSnapshot(paths []string, fingerprint, localHash string) reloadedState {
+	cfg, err := config.Read()
+	secrets, secretErr := config.Secrets()
+	configError := ""
 	if err != nil {
-		d.configError = err.Error()
+		configError = err.Error()
 		if len(cfg.Roots) == 0 {
 			cfg.Roots = []string{"~/wireway"}
 		}
 		cfg.Max = 1
 	} else if secretErr != nil {
-		d.configError = secretErr.Error()
+		configError = secretErr.Error()
 	}
-	d.cfg = cfg
-	d.secrets = secrets
-}
+	host := check.Host(cfg)
+	if configError != "" {
+		host = append(host, configError)
+	}
 
-func (d *Daemon) loadTriggers(paths []string) []trigger.Problem {
-	d.triggers = nil
-	d.red = map[string]string{}
-	d.invalid = map[string]bool{}
-	host := d.hostProblems()
-	problems := []trigger.Problem{}
+	st := reloadedState{
+		fingerprint: fingerprint,
+		cfg:         cfg,
+		secrets:     secrets,
+		configError: configError,
+		token:       config.Token(),
+		localHash:   localHash,
+		red:         map[string]string{},
+		invalid:     map[string]bool{},
+		problems:    []trigger.Problem{},
+	}
 	seen := map[string]bool{}
 	for _, path := range paths {
 		specs, issues := trigger.ReadAll(path)
@@ -95,36 +134,40 @@ func (d *Daemon) loadTriggers(paths []string) []trigger.Problem {
 			for _, spec := range specs {
 				spec.Schedule = nil
 				if spec.Name != "" {
-					d.invalid[spec.Name] = true
-					d.red[spec.Name] = joined
+					st.invalid[spec.Name] = true
+					st.red[spec.Name] = joined
 					seen[spec.Name] = true
 				}
-				d.triggers = append(d.triggers, spec)
+				st.triggers = append(st.triggers, spec)
 			}
-			problems = append(problems, issues...)
+			st.problems = append(st.problems, issues...)
 			continue
 		}
 		for _, spec := range specs {
 			if seen[spec.Name] {
 				issue := trigger.Problem{File: path, Line: 1, Level: "error", Message: "duplicate trigger name " + spec.Name}
-				problems = append(problems, issue)
+				st.problems = append(st.problems, issue)
 				spec.Schedule = nil
-				d.invalid[spec.Name] = true
-				d.red[spec.Name] = issue.String()
+				st.invalid[spec.Name] = true
+				st.red[spec.Name] = issue.String()
 				continue
 			}
 			seen[spec.Name] = true
-			for _, msg := range d.checkTrigger(spec, host) {
-				problems = append(problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
+			trigProblems := check.Trigger(cfg, spec, secrets)
+			if len(host)+len(trigProblems) > 0 {
+				st.red[spec.Name] = strings.Join(slices.Concat(host, trigProblems), ", ")
 			}
-			d.triggers = append(d.triggers, spec)
+			for _, msg := range trigProblems {
+				st.problems = append(st.problems, trigger.Problem{File: path, Line: 1, Level: "error", Message: msg})
+			}
+			st.triggers = append(st.triggers, spec)
 		}
 	}
-	return problems
+	return st
 }
 
 func (d *Daemon) hostProblems() []string {
-	host := d.cfg.Host()
+	host := check.Host(d.cfg)
 	if d.configError != "" {
 		host = append(host, d.configError)
 	}
@@ -132,7 +175,7 @@ func (d *Daemon) hostProblems() []string {
 }
 
 func (d *Daemon) checkTrigger(spec trigger.Trigger, host []string) []string {
-	problems := d.cfg.Check(spec, d.secrets)
+	problems := check.Trigger(d.cfg, spec, d.secrets)
 	if len(host)+len(problems) == 0 {
 		delete(d.red, spec.Name)
 	} else {

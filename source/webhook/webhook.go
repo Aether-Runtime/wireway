@@ -1,4 +1,5 @@
-package serve
+// Package webhook verifies HMAC signatures and normalizes generic inbound webhooks.
+package webhook
 
 import (
 	"crypto/hmac"
@@ -10,7 +11,7 @@ import (
 	"github.com/Aether-Runtime/wireway/event"
 )
 
-func verifyHMAC(key, sig string, body []byte) bool {
+func Verify(key, sig string, body []byte) bool {
 	if key == "" {
 		return false
 	}
@@ -20,7 +21,7 @@ func verifyHMAC(key, sig string, body []byte) bool {
 	return err == nil && hmac.Equal(b, mac.Sum(nil))
 }
 
-func normalizeWebhook(name string, h http.Header, b []byte) event.Event {
+func Normalize(name string, h http.Header, b []byte) event.Event {
 	var value any
 	if event.DecodeJSON(b, &value) != nil || value == nil {
 		value = string(b)

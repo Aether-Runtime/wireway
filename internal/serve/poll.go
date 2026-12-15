@@ -15,7 +15,53 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
+	ghsource "github.com/Aether-Runtime/wireway/source/github"
 )
+
+var defaultGitHubClient = &http.Client{Timeout: 20 * time.Second}
+
+type githubAPI struct {
+	Token  string
+	Bot    string
+	Base   string
+	Client *http.Client
+}
+
+func (a githubAPI) httpClient() *http.Client {
+	if a.Client != nil {
+		return a.Client
+	}
+	return defaultGitHubClient
+}
+
+func (a githubAPI) canCallAPI() bool {
+	return a.Client != nil || a.Token != ""
+}
+
+func (a githubAPI) get(ctx context.Context, path string, out any) error {
+	base := a.Base
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if a.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+a.Token)
+	}
+	resp, err := a.httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("upstream status %d", resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
 
 type sourcePoller interface {
 	Name() string
@@ -126,26 +172,26 @@ type ghSearchItem struct {
 	State         string           `json:"state"`
 	UpdatedAt     string           `json:"updated_at"`
 	Draft         bool             `json:"draft"`
-	User          ghUser           `json:"user"`
-	Labels        []ghLabel        `json:"labels"`
+	User          ghsource.User    `json:"user"`
+	Labels        []ghsource.Label `json:"labels"`
 	PullRequest   *json.RawMessage `json:"pull_request"`
 }
 
 type ghPRDetail struct {
-	ghItem
-	State    string `json:"state"`
-	MergedBy ghUser `json:"merged_by"`
+	ghsource.Item
+	State    string        `json:"state"`
+	MergedBy ghsource.User `json:"merged_by"`
 	Base     struct {
-		Ref  string `json:"ref"`
-		Repo ghRepo `json:"repo"`
+		Ref  string        `json:"ref"`
+		Repo ghsource.Repo `json:"repo"`
 	} `json:"base"`
 }
 
 type ghIssueEvent struct {
-	ID    int64   `json:"id"`
-	Event string  `json:"event"`
-	Actor ghUser  `json:"actor"`
-	Label ghLabel `json:"label"`
+	ID    int64          `json:"id"`
+	Event string         `json:"event"`
+	Actor ghsource.User  `json:"actor"`
+	Label ghsource.Label `json:"label"`
 }
 
 type labelEventInfo struct {
@@ -154,16 +200,16 @@ type labelEventInfo struct {
 }
 
 type ghReviewItem struct {
-	ID    int64  `json:"id"`
-	Body  string `json:"body"`
-	State string `json:"state"`
-	User  ghUser `json:"user"`
+	ID    int64         `json:"id"`
+	Body  string        `json:"body"`
+	State string        `json:"state"`
+	User  ghsource.User `json:"user"`
 }
 
 type ghCommentItem struct {
-	ID   int64  `json:"id"`
-	Body string `json:"body"`
-	User ghUser `json:"user"`
+	ID   int64         `json:"id"`
+	Body string        `json:"body"`
+	User ghsource.User `json:"user"`
 }
 
 type ghCheckRunsResponse struct {
@@ -205,10 +251,10 @@ type ghNotification struct {
 
 type ghStatusResponse struct {
 	Statuses []struct {
-		ID      int64  `json:"id"`
-		Context string `json:"context"`
-		State   string `json:"state"`
-		Creator ghUser `json:"creator"`
+		ID      int64         `json:"id"`
+		Context string        `json:"context"`
+		State   string        `json:"state"`
+		Creator ghsource.User `json:"creator"`
 	} `json:"statuses"`
 }
 
@@ -367,16 +413,16 @@ func (p *githubPoller) allowsNotificationRepo(repo string) bool {
 	if len(p.queries) == 0 {
 		return true
 	}
-	parsed := make([]parsedPollQuery, len(p.queries))
+	parsed := make([]ghsource.PollQuery, len(p.queries))
 	for i, q := range p.queries {
-		pq := parsePollQuery(q)
-		if len(pq.repos) == 0 && len(pq.orgs) == 0 {
+		pq := ghsource.ParsePollQuery(q)
+		if len(pq.Repos) == 0 && len(pq.Orgs) == 0 {
 			return true
 		}
 		parsed[i] = pq
 	}
 	for _, pq := range parsed {
-		if pq.matchesRepoScope(repo, false) {
+		if pq.MatchesRepoScope(repo, false) {
 			return true
 		}
 	}
@@ -410,7 +456,7 @@ func (p *githubPoller) pollNotifications(ctx context.Context) error {
 		for _, n := range threads {
 			repo := n.Repository.FullName
 			num := subjectNumber(n.Subject.URL)
-			if !ValidRepo(repo) || num < 1 || !p.allowsNotificationRepo(repo) {
+			if !ghsource.ValidRepo(repo) || num < 1 || !p.allowsNotificationRepo(repo) {
 				continue
 			}
 			switch n.Subject.Type {
@@ -439,7 +485,7 @@ func repoFromURL(raw string) string {
 		return ""
 	}
 	rest = strings.TrimRight(rest, "/")
-	if !ValidRepo(rest) {
+	if !ghsource.ValidRepo(rest) {
 		return ""
 	}
 	return rest
@@ -562,7 +608,7 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 		return save()
 	}
 
-	ghIt := ghItem{
+	ghIt := ghsource.Item{
 		Number: item.Number,
 		Title:  item.Title,
 		Body:   item.Body,
@@ -573,7 +619,7 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 	subject := fmt.Sprintf("github:%s#%d", repo, item.Number)
 
 	if !exists {
-		ev := event.New("github.issue.opened", subject, ghIt.issueFields())
+		ev := event.New("github.issue.opened", subject, ghIt.IssueFields())
 		if err := p.emit(ctx, repo, "poll:issue:opened:"+key, ev, item.User.Login); err != nil {
 			return err
 		}
@@ -596,7 +642,7 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 			if !newlyAdded && !relabeled {
 				continue
 			}
-			fields := ghIt.issueFields()
+			fields := ghIt.IssueFields()
 			fields["label"] = label
 			actor := info.actor
 			if actor == "" {
@@ -650,7 +696,7 @@ func (p *githubPoller) handleDiscoveredPR(ctx context.Context, repo string, numb
 			if baseRepo.Full == "" {
 				baseRepo.Full = repo
 			}
-			fields := pr.prFields(baseRepo)
+			fields := pr.PRFields(baseRepo)
 			fields["base"] = pr.Base.Ref
 			subject := fmt.Sprintf("github:%s#%d", repo, number)
 			kind, deliveryKind, actor := "github.pull_request.closed", "closed", pr.User.Login
@@ -680,7 +726,7 @@ func (p *githubPoller) handleDiscoveredPR(ctx context.Context, repo string, numb
 		if baseRepo.Full == "" {
 			baseRepo.Full = repo
 		}
-		fields := pr.prFields(baseRepo)
+		fields := pr.PRFields(baseRepo)
 		fields["base"] = pr.Base.Ref
 		subject := fmt.Sprintf("github:%s#%d", repo, number)
 		ev := event.New("github.pull_request.opened", subject, fields)
@@ -766,14 +812,14 @@ func (p *githubPoller) pollTrackedPR(ctx context.Context, key string, snap prSna
 		}
 		return err
 	}
-	var baseRepo ghRepo
+	var baseRepo ghsource.Repo
 	var prFields event.Data
 	if modified {
 		baseRepo = pr.Base.Repo
 		if baseRepo.Full == "" {
 			baseRepo.Full = snap.Repo
 		}
-		prFields = pr.prFields(baseRepo)
+		prFields = pr.PRFields(baseRepo)
 		prFields["base"] = pr.Base.Ref
 		subject := fmt.Sprintf("github:%s#%d", snap.Repo, snap.Number)
 
@@ -828,7 +874,7 @@ func (p *githubPoller) pollTrackedPR(ctx context.Context, key string, snap prSna
 		if b.Full == "" {
 			b.Full = snap.Repo
 		}
-		prFields = full.prFields(b)
+		prFields = full.PRFields(b)
 		prFields["base"] = full.Base.Ref
 		return prFields, nil
 	}
@@ -880,12 +926,7 @@ func (p *githubPoller) pollPRReviews(ctx context.Context, snap *prSnapshot, getP
 		if err != nil {
 			return err
 		}
-		d := ghDelivery{
-			Repository: ghRepo{Full: snap.Repo},
-			PR:         ghItem{Number: snap.Number},
-		}
-		d.Review.ID = r.ID
-		comments, err := p.api.reviewComments(ctx, d)
+		comments, err := ghsource.ReviewComments(ctx, snap.Repo, snap.Number, r.ID, p.api.get)
 		if err != nil {
 			return err
 		}

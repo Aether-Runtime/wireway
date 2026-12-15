@@ -1,57 +1,50 @@
-package serve
+// Package github normalizes GitHub webhooks and API objects into Wireway events.
+package github
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"regexp"
-	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
 )
 
-var defaultGitHubClient = &http.Client{Timeout: 20 * time.Second}
-
-func (a githubAPI) httpClient() *http.Client {
-	if a.Client != nil {
-		return a.Client
-	}
-	return defaultGitHubClient
+var WebhookEvents = []string{
+	"issues",
+	"pull_request",
+	"pull_request_review",
+	"issue_comment",
+	"check_suite",
 }
 
-type githubAPI struct {
-	Token  string
-	Bot    string
-	Base   string
-	Client *http.Client
-}
+type User struct{ Login string }
 
-type ghUser struct{ Login string }
-type ghRepo struct {
+type Repo struct {
 	ID   int64
 	Full string `json:"full_name"`
 	Fork bool
 }
 
-type ghRef struct {
+type Ref struct {
 	Ref, SHA string
-	Repo     *ghRepo
+	Repo     *Repo
 }
 
-type ghLabel struct{ Name string }
-type ghItem struct {
+type Label struct{ Name string }
+
+type Item struct {
 	Number        int
 	Title, Body   string
 	URL           string `json:"html_url"`
-	User          ghUser
-	Labels        []ghLabel
-	Head, Base    ghRef
+	User          User
+	Labels        []Label
+	Head, Base    Ref
 	Draft, Merged bool
 	PullRequest   *json.RawMessage `json:"pull_request"`
 }
 
-func (i ghItem) issueFields() event.Data {
+func (i Item) IssueFields() event.Data {
 	names := make([]string, len(i.Labels))
 	for index, label := range i.Labels {
 		names[index] = label.Name
@@ -66,7 +59,7 @@ func (i ghItem) issueFields() event.Data {
 	}
 }
 
-func (r *ghRepo) isForkOf(base ghRepo) bool {
+func (r *Repo) IsForkOf(base Repo) bool {
 	if r == nil {
 		return true
 	}
@@ -76,12 +69,12 @@ func (r *ghRepo) isForkOf(base ghRepo) bool {
 	return r.Full != "" && r.Full != base.Full
 }
 
-func (i ghItem) prFields(base ghRepo) event.Data {
-	fields := i.issueFields()
+func (i Item) PRFields(base Repo) event.Data {
+	fields := i.IssueFields()
 	fields["head"] = event.Data{
 		"ref":  i.Head.Ref,
 		"sha":  i.Head.SHA,
-		"fork": i.Head.Repo.isForkOf(base),
+		"fork": i.Head.Repo.IsForkOf(base),
 	}
 	fields["branch"] = i.Head.Ref
 	fields["pr"] = i.Number
@@ -90,29 +83,37 @@ func (i ghItem) prFields(base ghRepo) event.Data {
 	return fields
 }
 
-type ghDelivery struct {
+type InlineComment struct {
+	Path, Body       string
+	Line             int
+	Original         int `json:"original_line"`
+	Position         int `json:"position"`
+	OriginalPosition int `json:"original_position"`
+}
+
+type delivery struct {
 	Action       string
 	Installation struct{ ID int64 }
-	Repository   ghRepo
-	Sender       ghUser
-	Label        ghLabel
-	Issue        ghItem
-	PR           ghItem `json:"pull_request"`
+	Repository   Repo
+	Sender       User
+	Label        Label
+	Issue        Item
+	PR           Item `json:"pull_request"`
 	Comment      struct {
 		Body string
-		User ghUser
+		User User
 	}
 	Review struct {
 		ID          int64
 		Body, State string
-		User        ghUser
+		User        User
 	}
 	Suite struct {
 		App        struct{ Name string }
 		Conclusion string
-		Branch     string   `json:"head_branch"`
-		SHA        string   `json:"head_sha"`
-		PRs        []ghItem `json:"pull_requests"`
+		Branch     string `json:"head_branch"`
+		SHA        string `json:"head_sha"`
+		PRs        []Item `json:"pull_requests"`
 	} `json:"check_suite"`
 }
 
@@ -120,20 +121,33 @@ var validRepo = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$`)
 
 func ValidRepo(name string) bool { return validRepo.MatchString(name) }
 
-func (a githubAPI) normalize(ctx context.Context, kind string, body []byte) (string, []event.Event, error) {
-	var payload ghDelivery
+// Fetcher retrieves JSON from a GitHub API path (e.g. "/repos/owner/name/...").
+type Fetcher func(ctx context.Context, installationID int64, path string, out any) error
+
+// Options controls GitHub webhook normalization.
+type Options struct {
+	Bot                 string
+	RequireInstallation bool
+	Fetch               Fetcher
+}
+
+func Normalize(ctx context.Context, kind string, body []byte, opts Options) (string, []event.Event, error) {
+	var payload delivery
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return "", nil, err
 	}
 	if !ValidRepo(payload.Repository.Full) {
 		return "", nil, nil
 	}
-	events, err := a.translate(ctx, kind, payload)
+	if opts.RequireInstallation && payload.Installation.ID < 1 {
+		return "", nil, nil
+	}
+	events, err := translate(ctx, kind, payload, opts)
 	if err != nil || len(events) == 0 {
 		return "", nil, err
 	}
 	sender := payload.Sender.Login
-	actor := event.Actor{Name: sender, Self: a.Bot != "" && sender == a.Bot}
+	actor := event.Actor{Name: sender, Self: opts.Bot != "" && sender == opts.Bot}
 	for i := range events {
 		events[i].Data["repo"] = payload.Repository.Full
 		events[i].Actor = actor
@@ -145,7 +159,7 @@ func (a githubAPI) normalize(ctx context.Context, kind string, body []byte) (str
 	return scope, events, nil
 }
 
-func (a githubAPI) translate(ctx context.Context, kind string, payload ghDelivery) ([]event.Event, error) {
+func translate(ctx context.Context, kind string, payload delivery, opts Options) ([]event.Event, error) {
 	var e event.Event
 	var err error
 	switch kind {
@@ -156,9 +170,9 @@ func (a githubAPI) translate(ctx context.Context, kind string, payload ghDeliver
 	case "issues":
 		e = payload.issue()
 	case "pull_request_review":
-		e, err = a.review(ctx, payload)
+		e, err = review(ctx, payload, opts.Fetch)
 	case "issue_comment":
-		e, err = a.comment(ctx, payload)
+		e, err = comment(ctx, payload, opts.Fetch)
 	}
 	if err != nil || e.Type == "" {
 		return nil, err
@@ -166,12 +180,12 @@ func (a githubAPI) translate(ctx context.Context, kind string, payload ghDeliver
 	return []event.Event{e}, nil
 }
 
-func (d ghDelivery) numberedEvent(kind string, number int, fields event.Data) event.Event {
+func (d delivery) numberedEvent(kind string, number int, fields event.Data) event.Event {
 	subject := fmt.Sprintf("github:%s#%d", d.Repository.Full, number)
 	return event.New("github."+kind, subject, fields)
 }
 
-func (d ghDelivery) pullRequest() event.Event {
+func (d delivery) pullRequest() event.Event {
 	action := map[string]string{
 		"opened":           "opened",
 		"ready_for_review": "ready",
@@ -184,21 +198,21 @@ func (d ghDelivery) pullRequest() event.Event {
 	if action == "closed" && d.PR.Merged {
 		action = "merged"
 	}
-	return d.numberedEvent("pull_request."+action, d.PR.Number, d.PR.prFields(d.Repository))
+	return d.numberedEvent("pull_request."+action, d.PR.Number, d.PR.PRFields(d.Repository))
 }
 
-func (d ghDelivery) issue() event.Event {
+func (d delivery) issue() event.Event {
 	if d.Action != "opened" && d.Action != "labeled" {
 		return event.Event{}
 	}
-	fields := d.Issue.issueFields()
+	fields := d.Issue.IssueFields()
 	if d.Action == "labeled" {
 		fields["label"] = d.Label.Name
 	}
 	return d.numberedEvent("issue."+d.Action, d.Issue.Number, fields)
 }
 
-func (d ghDelivery) failedChecks() []event.Event {
+func (d delivery) failedChecks() []event.Event {
 	if d.Action != "completed" {
 		return nil
 	}
@@ -222,7 +236,7 @@ func (d ghDelivery) failedChecks() []event.Event {
 	return events
 }
 
-func (d ghDelivery) failedCheck(number int) event.Event {
+func (d delivery) failedCheck(number int) event.Event {
 	suite := d.Suite
 	fields := event.Data{"name": suite.App.Name, "branch": suite.Branch, "sha": suite.SHA}
 	if number > 0 {
@@ -232,24 +246,20 @@ func (d ghDelivery) failedCheck(number int) event.Event {
 	return event.New("github.check.failed", subject, fields)
 }
 
-func (a githubAPI) canCallAPI() bool {
-	return a.Client != nil || a.Token != ""
-}
-
-func (a githubAPI) comment(ctx context.Context, d ghDelivery) (event.Event, error) {
+func comment(ctx context.Context, d delivery, fetch Fetcher) (event.Event, error) {
 	if d.Action != "created" || d.Issue.PullRequest == nil {
 		return event.Event{}, nil
 	}
 	var fields event.Data
-	if a.canCallAPI() {
+	if fetch != nil {
 		path := fmt.Sprintf("/repos/%s/pulls/%d", d.Repository.Full, d.Issue.Number)
-		var pr ghItem
-		if err := a.get(ctx, path, &pr); err != nil {
+		var pr Item
+		if err := fetch(ctx, d.Installation.ID, path, &pr); err != nil {
 			return event.Event{}, err
 		}
-		fields = pr.prFields(d.Repository)
+		fields = pr.PRFields(d.Repository)
 	} else {
-		fields = d.Issue.issueFields()
+		fields = d.Issue.IssueFields()
 		fields["head"] = event.Data{"ref": "", "sha": "", "fork": false}
 		fields["branch"] = ""
 		fields["pr"] = d.Issue.Number
@@ -260,19 +270,21 @@ func (a githubAPI) comment(ctx context.Context, d ghDelivery) (event.Event, erro
 	return d.numberedEvent("pull_request.comment", d.Issue.Number, fields), nil
 }
 
-func (a githubAPI) review(ctx context.Context, d ghDelivery) (event.Event, error) {
+func review(ctx context.Context, d delivery, fetch Fetcher) (event.Event, error) {
 	if d.Action != "submitted" {
 		return event.Event{}, nil
 	}
 	comments := []event.Data{}
-	if a.canCallAPI() {
+	if fetch != nil {
 		var err error
-		comments, err = a.reviewComments(ctx, d)
+		comments, err = ReviewComments(ctx, d.Repository.Full, d.PR.Number, d.Review.ID, func(ctx context.Context, path string, out any) error {
+			return fetch(ctx, d.Installation.ID, path, out)
+		})
 		if err != nil {
 			return event.Event{}, err
 		}
 	}
-	fields := d.PR.prFields(d.Repository)
+	fields := d.PR.PRFields(d.Repository)
 	fields["review"] = event.Data{
 		"author":   d.Review.User.Login,
 		"body":     d.Review.Body,
@@ -282,39 +294,32 @@ func (a githubAPI) review(ctx context.Context, d ghDelivery) (event.Event, error
 	return d.numberedEvent("pull_request.review", d.PR.Number, fields), nil
 }
 
-type ghInlineComment struct {
-	Path, Body       string
-	Line             int
-	Original         int `json:"original_line"`
-	Position         int `json:"position"`
-	OriginalPosition int `json:"original_position"`
-}
-
-func (a githubAPI) reviewComments(ctx context.Context, d ghDelivery) ([]event.Data, error) {
-	path := fmt.Sprintf("/repos/%s/pulls/%d/reviews/%d/comments", d.Repository.Full, d.PR.Number, d.Review.ID)
+// ReviewComments fetches and normalizes inline review comments with pagination capped at 20 pages.
+func ReviewComments(ctx context.Context, repo string, prNumber int, reviewID int64, get func(ctx context.Context, path string, out any) error) ([]event.Data, error) {
+	path := fmt.Sprintf("/repos/%s/pulls/%d/reviews/%d/comments", repo, prNumber, reviewID)
 	comments := []event.Data{}
 	const pageSize = 100
 	const maxPages = 20
 	for page := 1; page <= maxPages; page++ {
-		var batch []ghInlineComment
+		var batch []InlineComment
 		endpoint := fmt.Sprintf("%s?per_page=%d&page=%d", path, pageSize, page)
-		if err := a.get(ctx, endpoint, &batch); err != nil {
+		if err := get(ctx, endpoint, &batch); err != nil {
 			return nil, err
 		}
-		for _, comment := range batch {
-			line := comment.Line
+		for _, c := range batch {
+			line := c.Line
 			if line == 0 {
-				line = comment.Original
+				line = c.Original
 			}
 			if line == 0 {
-				line = comment.Position
+				line = c.Position
 			}
 			if line == 0 {
-				line = comment.OriginalPosition
+				line = c.OriginalPosition
 			}
 			comments = append(comments, event.Data{
-				"path": comment.Path,
-				"body": comment.Body,
+				"path": c.Path,
+				"body": c.Body,
 				"line": line,
 			})
 		}
@@ -323,30 +328,4 @@ func (a githubAPI) reviewComments(ctx context.Context, d ghDelivery) ([]event.Da
 		}
 	}
 	return comments, nil
-}
-
-func (a githubAPI) get(ctx context.Context, path string, out any) error {
-	base := a.Base
-	if base == "" {
-		base = "https://api.github.com"
-	}
-	client := a.httpClient()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if a.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+a.Token)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("upstream status %d", resp.StatusCode)
-	}
-	return json.NewDecoder(resp.Body).Decode(out)
 }

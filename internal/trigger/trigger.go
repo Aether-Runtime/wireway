@@ -13,12 +13,13 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/robfig/cron/v3"
+
+	"github.com/Aether-Runtime/wireway/internal/config"
 )
 
 var Name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-var secret = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
-func Secret(s string) bool { return secret.MatchString(s) && !strings.HasPrefix(s, "WIREWAY_") }
+func Secret(s string) bool { return config.ValidSecret(s) }
 
 type Requirement = map[string]string
 type Schedule struct {

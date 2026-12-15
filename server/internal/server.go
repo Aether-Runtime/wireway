@@ -14,9 +14,9 @@ import (
 	"github.com/Aether-Runtime/wireway/server/internal/auth"
 	"github.com/Aether-Runtime/wireway/server/internal/db"
 	"github.com/Aether-Runtime/wireway/server/internal/source/github"
-	"github.com/Aether-Runtime/wireway/server/internal/source/linear"
-	"github.com/Aether-Runtime/wireway/server/internal/source/webhook"
 	"github.com/Aether-Runtime/wireway/server/internal/stream"
+	"github.com/Aether-Runtime/wireway/source/linear"
+	"github.com/Aether-Runtime/wireway/source/webhook"
 )
 
 type Server struct {

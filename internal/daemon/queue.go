@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/run"
 	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
@@ -47,7 +48,7 @@ func (d *Daemon) dispatch() {
 }
 
 func (d *Daemon) canStart(job *run.Job) bool {
-	if job.Sub != "" && !check.Exists(job.Dir) {
+	if job.Sub != "" && !config.Exists(job.Dir) {
 		d.db.Atomic(func() {
 			d.db.RemoveSubscription(job.Sub)
 			d.finish(job, run.Refuse("dir_missing"))
@@ -73,7 +74,7 @@ func (d *Daemon) queuedTriggerReady(snapshot trigger.Trigger) bool {
 			return d.ready(current)
 		}
 	}
-	return len(d.hostProblems()) == 0 && len(d.cfg.Check(snapshot, d.secrets)) == 0
+	return len(d.hostProblems()) == 0 && len(check.Trigger(d.cfg, snapshot, d.secrets)) == 0
 }
 
 func (d *Daemon) runnableCount() int {
@@ -104,7 +105,7 @@ func (d *Daemon) start(job run.Job) {
 	})
 }
 
-func (d *Daemon) execute(ctx context.Context, job run.Job, cfg check.Config, secrets map[string]string, input *os.File) run.Result {
+func (d *Daemon) execute(ctx context.Context, job run.Job, cfg config.Config, secrets map[string]string, input *os.File) run.Result {
 	if err := os.MkdirAll(filepath.Dir(output(job.ID, "stdout")), 0700); err != nil {
 		return run.Refuse("output_error")
 	}

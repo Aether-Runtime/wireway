@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Aether-Runtime/wireway/event"
+	ghsource "github.com/Aether-Runtime/wireway/source/github"
 )
 
 const submitted = `{
@@ -26,9 +27,9 @@ func TestReviewPaginatesAndUsesOriginalLine(t *testing.T) {
 		}
 		switch r.URL.Query().Get("page") {
 		case "1":
-			json.NewEncoder(w).Encode(make([]inlineComment, 100))
+			json.NewEncoder(w).Encode(make([]ghsource.InlineComment, 100))
 		case "2":
-			json.NewEncoder(w).Encode([]inlineComment{{Path: "old.go", Original: 15}})
+			json.NewEncoder(w).Encode([]ghsource.InlineComment{{Path: "old.go", Original: 15}})
 		default:
 			http.NotFound(w, r)
 		}

@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 )
 
 type execution struct {
 	ctx     context.Context
-	config  check.Config
+	config  config.Config
 	job     Job
 	plan    Plan
 	env     []string
@@ -21,7 +21,7 @@ type execution struct {
 	secrets map[string]string
 }
 
-func (dirs *Directories) Run(parent context.Context, config check.Config, job Job, secrets map[string]string, pipes IO) Result {
+func (dirs *Directories) Run(parent context.Context, cfg config.Config, job Job, secrets map[string]string, pipes IO) Result {
 	ctx := parent
 	if duration, err := time.ParseDuration(job.Spec.Limits.Time); err == nil && duration > 0 {
 		var cancel context.CancelFunc
@@ -33,8 +33,8 @@ func (dirs *Directories) Run(parent context.Context, config check.Config, job Jo
 		return Refuse(err.Error())
 	}
 	task := execution{
-		ctx: ctx, config: config, job: job,
-		plan: plan, env: job.Environment(config, secrets),
+		ctx: ctx, config: cfg, job: job,
+		plan: plan, env: job.Environment(cfg, secrets),
 		secrets: secrets, pipes: pipes,
 	}
 	result := task.run(dirs)

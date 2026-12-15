@@ -12,19 +12,20 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/run"
 	"github.com/Aether-Runtime/wireway/internal/store"
 	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 type Daemon struct {
-	ctx   context.Context
-	tasks sync.WaitGroup
-	mu    sync.Mutex
-	db    *store.Store
+	ctx      context.Context
+	tasks    sync.WaitGroup
+	mu       sync.Mutex
+	reloadMu sync.Mutex
+	db       *store.Store
 
-	cfg         check.Config
+	cfg         config.Config
 	secrets     map[string]string
 	triggers    []trigger.Trigger
 	red         map[string]string
@@ -45,7 +46,7 @@ type Daemon struct {
 }
 
 func Serve(parent context.Context, local LocalSource) error {
-	state := check.State()
+	state := config.State()
 	lock, err := lockState(state)
 	if err != nil {
 		return err
@@ -56,7 +57,7 @@ func Serve(parent context.Context, local LocalSource) error {
 		return err
 	}
 	defer db.Close()
-	listener, err := listen(check.Socket())
+	listener, err := listen(config.Socket())
 	if err != nil {
 		return err
 	}
@@ -131,9 +132,11 @@ func (d *Daemon) accept(listener net.Listener) error {
 
 func (d *Daemon) restore() {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.db.Atomic(d.upgradeSubscriptions)
+	d.mu.Unlock()
 	d.reload(false)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.db.Atomic(func() {
 		for _, job := range d.db.Interrupted() {
 			if job.PID > 0 && ownsProcess(job) {
@@ -156,8 +159,8 @@ func (d *Daemon) maintain() {
 		case <-d.ctx.Done():
 			return
 		case now := <-ticker.C:
-			d.mu.Lock()
 			d.reload(false)
+			d.mu.Lock()
 			d.db.Atomic(func() {
 				d.schedules(now)
 				if now.After(nextExpiry) {

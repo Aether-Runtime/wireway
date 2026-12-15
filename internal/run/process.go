@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 )
 
 type IO struct {
@@ -17,7 +17,7 @@ type IO struct {
 	PID      func(int)
 }
 
-func execute(ctx context.Context, c check.Config, dir string, env []string, cmd Command, pipes IO) int {
+func execute(ctx context.Context, c config.Config, dir string, env []string, cmd Command, pipes IO) int {
 	if ctx.Err() != nil {
 		return 124
 	}

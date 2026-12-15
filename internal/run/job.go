@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/render"
 	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
@@ -68,7 +68,7 @@ func (j Job) Context() render.Context {
 	return render.Context{Event: j.Event(), Dir: j.Dir, Thread: j.Thread}
 }
 
-func (j Job) Environment(c check.Config, secrets map[string]string) []string {
+func (j Job) Environment(c config.Config, secrets map[string]string) []string {
 	env := map[string]string{
 		"SHELL":               c.Shell,
 		"PATH":                c.Path,
@@ -76,7 +76,7 @@ func (j Job) Environment(c check.Config, secrets map[string]string) []string {
 		"WIREWAY_THREAD":      j.Thread,
 		"WIREWAY_THREAD_TURN": fmt.Sprint(j.Turn),
 		"WIREWAY_DIR":         j.Dir,
-		"WIREWAY_SOCKET":      check.Socket(),
+		"WIREWAY_SOCKET":      config.Socket(),
 		"WIREWAY_DEPTH":       fmt.Sprint(j.Depth),
 	}
 	for _, k := range []string{"HOME", "LOGNAME", "USER", "LANG", "LC_ALL", "TMPDIR", "TZ"} {

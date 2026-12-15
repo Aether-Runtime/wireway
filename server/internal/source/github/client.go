@@ -11,7 +11,12 @@ import (
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	gh "github.com/google/go-github/v88/github"
+
+	"github.com/Aether-Runtime/wireway/event"
+	ghsource "github.com/Aether-Runtime/wireway/source/github"
 )
+
+func ValidRepo(name string) bool { return ghsource.ValidRepo(name) }
 
 type API struct {
 	AppID  int64
@@ -19,6 +24,14 @@ type API struct {
 	Bot    string
 	Base   string
 	Client *http.Client
+}
+
+func (a API) Normalize(ctx context.Context, kind string, body []byte) (string, []event.Event, error) {
+	return ghsource.Normalize(ctx, kind, body, ghsource.Options{
+		Bot:                 a.Bot,
+		RequireInstallation: true,
+		Fetch:               a.get,
+	})
 }
 
 func (a API) transport(id int64) (*ghinstallation.Transport, error) {

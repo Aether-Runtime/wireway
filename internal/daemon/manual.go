@@ -47,7 +47,7 @@ func (d *Daemon) manual(req *Request, stdin io.Reader) Frame {
 }
 
 func (d *Daemon) manualRefusal(parent, job run.Job, detach bool) string {
-	if d.configError != "" || len(d.cfg.Host()) > 0 {
+	if len(d.hostProblems()) > 0 {
 		return "requirement_failed"
 	}
 	if detach || parent.ID == "" || parent.Thread == job.Thread {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/serve"
 )
 
@@ -46,7 +46,7 @@ func servicePath() string {
 	if runtime.GOOS == "darwin" {
 		return filepath.Join(os.Getenv("HOME"), "Library/LaunchAgents/org.wireway.daemon.plist")
 	}
-	return filepath.Join(filepath.Dir(check.ConfigDir()), "systemd/user/wireway.service")
+	return filepath.Join(filepath.Dir(config.ConfigDir()), "systemd/user/wireway.service")
 }
 
 func (o options) service(action string) int {
@@ -64,7 +64,7 @@ func (o options) service(action string) int {
 }
 
 func prepareHost() error {
-	cfg, err := check.Read()
+	cfg, err := config.Read()
 	if err != nil {
 		return err
 	}
@@ -83,10 +83,10 @@ func prepareHost() error {
 	if err := cfg.Save(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(check.ConfigDir()+"/triggers", 0700); err != nil {
+	if err := os.MkdirAll(config.ConfigDir()+"/triggers", 0700); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(check.State(), 0700); err != nil {
+	if err := os.MkdirAll(config.State(), 0700); err != nil {
 		return err
 	}
 	return os.MkdirAll(filepath.Join(os.Getenv("HOME"), "wireway"), 0700)
@@ -133,15 +133,15 @@ func install(path string) error {
 	}
 	envPath := os.Getenv("PATH")
 	if runtime.GOOS == "darwin" {
-		logPath := filepath.Join(check.State(), "daemon.log")
+		logPath := filepath.Join(config.State(), "daemon.log")
 		plist := fmt.Sprintf(launchdPlist, html.EscapeString(exe), html.EscapeString(envPath), html.EscapeString(logPath))
-		if err := check.Write(path, []byte(plist)); err != nil {
+		if err := config.Write(path, []byte(plist)); err != nil {
 			return err
 		}
 		return bootstrapLaunchd(path)
 	}
 	escapedPath := strings.ReplaceAll(envPath, `"`, `\"`)
-	if err := check.Write(path, []byte(fmt.Sprintf(systemdUnit, escapedPath, exe))); err != nil {
+	if err := config.Write(path, []byte(fmt.Sprintf(systemdUnit, escapedPath, exe))); err != nil {
 		return err
 	}
 	if err := runServiceCommand("systemctl", "--user", "daemon-reload"); err != nil {

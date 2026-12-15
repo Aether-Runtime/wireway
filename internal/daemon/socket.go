@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/hosted"
 	"github.com/Aether-Runtime/wireway/internal/match"
 	"github.com/Aether-Runtime/wireway/internal/run"
@@ -214,7 +214,7 @@ func (d *Daemon) sourceToken(source string, params map[string]string) Frame {
 	if server == "" || server == "local" {
 		return problem(1, "source tokens require a hosted event server")
 	}
-	client := hosted.Client{Server: server, Token: check.Token()}
+	client := hosted.Client{Server: server, Token: config.Token()}
 	token, err := client.SourceToken(d.ctx, source, params)
 	if err != nil {
 		return problem(1, err.Error())

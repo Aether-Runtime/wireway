@@ -22,15 +22,10 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/Aether-Runtime/wireway/event"
+	ghsource "github.com/Aether-Runtime/wireway/source/github"
+	linsource "github.com/Aether-Runtime/wireway/source/linear"
+	whsource "github.com/Aether-Runtime/wireway/source/webhook"
 )
-
-var githubEvents = []string{
-	"issues",
-	"pull_request",
-	"pull_request_review",
-	"issue_comment",
-	"check_suite",
-}
 
 type Options struct {
 	Listen             string
@@ -197,7 +192,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	}
 	events := opts.GitHubEvents
 	if len(events) == 0 {
-		events = githubEvents
+		events = ghsource.WebhookEvents
 	}
 	interval := opts.GitHubPollInterval
 	if interval == 0 {
@@ -533,11 +528,20 @@ func (s *Server) ingest(decode normalizeFunc) http.HandlerFunc {
 
 func (s *Server) githubDelivery(r *http.Request, body []byte) (delivery, int) {
 	signature, ok := strings.CutPrefix(r.Header.Get("X-Hub-Signature-256"), "sha256=")
-	if !ok || !verifyHMAC(s.githubSecret, signature, body) {
+	if !ok || !whsource.Verify(s.githubSecret, signature, body) {
 		return delivery{}, http.StatusUnauthorized
 	}
 	kind := r.Header.Get("X-GitHub-Event")
-	scope, events, err := s.github.normalize(r.Context(), kind, body)
+	var fetch ghsource.Fetcher
+	if s.github.canCallAPI() {
+		fetch = func(ctx context.Context, _ int64, path string, out any) error {
+			return s.github.get(ctx, path, out)
+		}
+	}
+	scope, events, err := ghsource.Normalize(r.Context(), kind, body, ghsource.Options{
+		Bot:   s.github.Bot,
+		Fetch: fetch,
+	})
 	if err != nil {
 		return delivery{}, http.StatusBadGateway
 	}
@@ -546,12 +550,15 @@ func (s *Server) githubDelivery(r *http.Request, body []byte) (delivery, int) {
 
 func (s *Server) linearDelivery(r *http.Request, body []byte) (delivery, int) {
 	signature := r.Header.Get("Linear-Signature")
-	if !verifyHMAC(s.linearSecret, signature, body) {
+	if !whsource.Verify(s.linearSecret, signature, body) {
 		return delivery{}, http.StatusUnauthorized
 	}
-	scope, events, err := normalizeLinear(body, s.linearApp)
+	scope, events, err := linsource.Normalize(body, s.linearApp)
 	if err != nil {
 		return delivery{}, http.StatusBadGateway
+	}
+	if scope == "" {
+		scope = "default"
 	}
 	return delivery{source: "linear", scope: scope, id: r.Header.Get("Linear-Delivery"), events: events}, http.StatusAccepted
 }
@@ -568,7 +575,7 @@ func (s *Server) genericDelivery(r *http.Request, body []byte) (delivery, int) {
 	}
 	return delivery{
 		source: "webhook", scope: scope, id: id,
-		events: []event.Event{normalizeWebhook(name, r.Header, body)},
+		events: []event.Event{whsource.Normalize(name, r.Header, body)},
 	}, http.StatusAccepted
 }
 

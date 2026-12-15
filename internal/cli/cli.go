@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/daemon"
 	"github.com/Aether-Runtime/wireway/internal/serve"
 )
@@ -92,11 +92,11 @@ func Main(argv []string) int {
 }
 
 func serveConfigPath() string {
-	return filepath.Join(check.ConfigDir(), "serve.toml")
+	return filepath.Join(config.ConfigDir(), "serve.toml")
 }
 
 func defaultServerDBPath() string {
-	return filepath.Join(check.State(), "server.db")
+	return filepath.Join(config.State(), "server.db")
 }
 
 type localSource struct{}
@@ -117,7 +117,7 @@ func (localSource) Fingerprint() string {
 
 func (localSource) Stream(ctx context.Context, after int64, onStatus func(error), emit func(event.Message) error) error {
 	extraPath := ""
-	if cfg, err := check.Read(); err == nil {
+	if cfg, err := config.Read(); err == nil {
 		extraPath = cfg.Path
 	}
 	srv, err := serve.OpenLocal(ctx, serveConfigPath(), defaultServerDBPath(), extraPath)
@@ -228,7 +228,7 @@ func (o options) serve(args []string) int {
 		linMode = "poll"
 	}
 	extraPath := ""
-	if cfg, err := check.Read(); err == nil {
+	if cfg, err := config.Read(); err == nil {
 		extraPath = cfg.Path
 	}
 	ghToken, ghSource := serve.ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, extraPath)
