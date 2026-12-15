@@ -25,7 +25,6 @@ type Event struct {
 	At      time.Time `json:"at"`
 	Actor   Actor     `json:"actor"`
 	Subject string    `json:"subject"`
-	Repo    string    `json:"repo,omitempty"`
 	Data    Data      `json:"data"`
 }
 
@@ -78,10 +77,6 @@ func (e Event) field(name string) (any, bool) {
 		return e.Subject, true
 	case "data":
 		return e.Data, true
-	case "repo":
-		if e.Repo != "" {
-			return e.Repo, true
-		}
 	}
 	value, ok := e.Data[name]
 	return value, ok

@@ -12,7 +12,7 @@
     "name": "CI",
     "branch": "feat/retry",
     "sha": "abc123",
-    "pr": 130
-  },
-  "repo": "acme/web"
+    "pr": 130,
+    "repo": "acme/web"
+  }
 }

@@ -90,6 +90,9 @@
             },
             "branch": {
               "type": "string"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -102,12 +105,10 @@
             "head",
             "author",
             "labels",
-            "branch"
+            "branch",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -117,8 +118,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -211,6 +211,9 @@
             },
             "branch": {
               "type": "string"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -223,12 +226,10 @@
             "head",
             "author",
             "labels",
-            "branch"
+            "branch",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -238,8 +239,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -332,6 +332,9 @@
             },
             "branch": {
               "type": "string"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -344,12 +347,10 @@
             "head",
             "author",
             "labels",
-            "branch"
+            "branch",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -359,8 +360,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -453,6 +453,9 @@
             },
             "branch": {
               "type": "string"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -465,12 +468,10 @@
             "head",
             "author",
             "labels",
-            "branch"
+            "branch",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -480,8 +481,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -574,6 +574,9 @@
             },
             "branch": {
               "type": "string"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -586,12 +589,10 @@
             "head",
             "author",
             "labels",
-            "branch"
+            "branch",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -601,8 +602,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -739,6 +739,9 @@
             },
             "branch": {
               "type": "string"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -752,12 +755,10 @@
             "author",
             "labels",
             "review",
-            "branch"
+            "branch",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -767,8 +768,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -877,6 +877,9 @@
             },
             "branch": {
               "type": "string"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -890,12 +893,10 @@
             "author",
             "labels",
             "comment",
-            "branch"
+            "branch",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -905,8 +906,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -961,17 +961,18 @@
             },
             "pr": {
               "type": "integer"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
             "name",
             "branch",
-            "sha"
+            "sha",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -981,8 +982,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -1046,6 +1046,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -1054,12 +1057,10 @@
             "url",
             "body",
             "author",
-            "labels"
+            "labels",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -1069,8 +1070,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -1137,6 +1137,9 @@
             },
             "label": {
               "type": "string"
+            },
+            "repo": {
+              "type": "string"
             }
           },
           "required": [
@@ -1146,12 +1149,10 @@
             "body",
             "author",
             "labels",
-            "label"
+            "label",
+            "repo"
           ],
           "additionalProperties": false
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -1161,8 +1162,7 @@
         "at",
         "actor",
         "subject",
-        "data",
-        "repo"
+        "data"
       ],
       "additionalProperties": false
     },
@@ -1839,9 +1839,6 @@
               "trigger"
             ]
           }
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [
@@ -1947,9 +1944,6 @@
               "trigger"
             ]
           }
-        },
-        "repo": {
-          "type": "string"
         }
       },
       "required": [

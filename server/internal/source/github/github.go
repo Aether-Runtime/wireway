@@ -23,7 +23,7 @@ func (a API) Normalize(ctx context.Context, kind string, body []byte) (string, [
 	sender := payload.Sender.Login
 	actor := event.Actor{Name: sender, Self: a.Bot != "" && sender == a.Bot}
 	for i := range events {
-		events[i].Repo = payload.Repository.Full
+		events[i].Data["repo"] = payload.Repository.Full
 		events[i].Actor = actor
 	}
 	return fmt.Sprint(payload.Installation.ID), events, nil

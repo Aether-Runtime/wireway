@@ -25,7 +25,7 @@
       "bug",
       "agent"
     ],
-    "branch": "feat/retry"
-  },
-  "repo": "acme/web"
+    "branch": "feat/retry",
+    "repo": "acme/web"
+  }
 }

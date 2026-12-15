@@ -17,7 +17,7 @@
     "labels": [
       "bug",
       "agent"
-    ]
-  },
-  "repo": "acme/web"
+    ],
+    "repo": "acme/web"
+  }
 }

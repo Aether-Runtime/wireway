@@ -1,6 +1,6 @@
 exec python3 $HARNESS case.py
 -- case.py --
-add(cmd="wireway on " + review + " -- echo next")
+add(cmd="wireway on " + review + " --match repo={repo} -- echo next")
 start()
 emit()
 a = finished()[0]

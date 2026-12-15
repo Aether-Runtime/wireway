@@ -29,7 +29,7 @@
       "body": "Please add a test",
       "author": "alex"
     },
-    "branch": "feat/retry"
-  },
-  "repo": "acme/web"
+    "branch": "feat/retry",
+    "repo": "acme/web"
+  }
 }

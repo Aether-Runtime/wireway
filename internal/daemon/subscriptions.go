@@ -92,12 +92,6 @@ func (s *Subscription) inherit(parent run.Job) error {
 		return fmt.Errorf("inactive parent")
 	}
 	s.Dir, s.Thread = parent.Dir, parent.Thread
-	if repo := parent.Event().Repo; repo != "" {
-		if value, ok := s.Match["repo"]; ok && value != repo {
-			return fmt.Errorf("conflicting repo")
-		}
-		s.Match["repo"] = repo
-	}
 	for _, req := range parent.Spec.Requires {
 		if name := req["secret"]; name != "" {
 			s.Secrets = append(s.Secrets, name)

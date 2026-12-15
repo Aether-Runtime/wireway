@@ -494,7 +494,7 @@ func (p *githubPoller) isSeeded(ctx context.Context, query string) (bool, error)
 }
 
 func (p *githubPoller) emit(ctx context.Context, repo, deliveryID string, ev event.Event, actorName string) error {
-	ev.Repo = repo
+	ev.Data["repo"] = repo
 	ev.Actor = event.Actor{Name: actorName, Self: p.api.Bot != "" && actorName == p.api.Bot}
 	return p.db.Append(ctx, "github", repo, deliveryID, []event.Event{ev})
 }

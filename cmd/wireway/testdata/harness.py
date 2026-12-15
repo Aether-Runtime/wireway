@@ -136,7 +136,7 @@ def emit(kind=pr + "opened", self=False, at="", repo_name=None, **data):
     if at:
         e["at"] = at
     if repo_name:
-        e["repo"] = repo_name
+        e["data"]["repo"] = repo_name
     e["data"].update(data)
     raw = json.dumps(e, separators=(",", ":"))
     urllib.request.urlopen(server, data=raw.encode()).close()

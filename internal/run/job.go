@@ -136,6 +136,5 @@ func (j Job) CompletionEvent(tail string) event.Event {
 		fields["reason"] = j.Reason
 	}
 	completed := event.New(kind, "wireway:"+j.ID, fields)
-	completed.Repo = j.Event().Repo
 	return completed
 }

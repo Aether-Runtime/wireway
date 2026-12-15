@@ -134,7 +134,7 @@ func (a githubAPI) normalize(ctx context.Context, kind string, body []byte) (str
 	sender := payload.Sender.Login
 	actor := event.Actor{Name: sender, Self: a.Bot != "" && sender == a.Bot}
 	for i := range events {
-		events[i].Repo = payload.Repository.Full
+		events[i].Data["repo"] = payload.Repository.Full
 		events[i].Actor = actor
 	}
 	scope := payload.Repository.Full

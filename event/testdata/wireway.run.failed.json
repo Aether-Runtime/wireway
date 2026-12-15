@@ -19,6 +19,5 @@
     "thread": "fe5bf075-bfa9-4313-873e-a85ea359d485",
     "output_tail": "ok\n",
     "reason": "exit_nonzero"
-  },
-  "repo": "acme/web"
+  }
 }

@@ -35,5 +35,5 @@ for _ in range(2):
 checks = received("github")
 assert [e["data"]["pr"] for e in checks] == [130, 131]
 assert len({e["id"] for e in checks}) == 2
-assert all(e["actor"]["name"] == "alex" and e["repo"] == "acme/web" for e in checks)
+assert all(e["actor"]["name"] == "alex" and e["data"]["repo"] == "acme/web" for e in checks)
 assert [output(j).strip() for j in finished(2)] == ["130", "131"]
