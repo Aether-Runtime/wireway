@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 //go:embed schema.sql

@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/check"
-	"wireway/internal/daemon"
-	"wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/daemon"
+	"github.com/Aether-Runtime/wireway/internal/run"
 )
 
 func (o options) fail(code int, msg any) int {

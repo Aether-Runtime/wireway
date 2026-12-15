@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"wireway/internal/daemon"
-	"wireway/internal/match"
-	"wireway/internal/render"
+	"github.com/Aether-Runtime/wireway/internal/daemon"
+	"github.com/Aether-Runtime/wireway/internal/match"
+	"github.com/Aether-Runtime/wireway/internal/render"
 )
 
 var errUsage = errors.New("invalid arguments")

@@ -5,10 +5,10 @@ import (
 	"os"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/check"
-	"wireway/internal/render"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/render"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 type Result struct {

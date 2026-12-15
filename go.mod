@@ -1,4 +1,4 @@
-module wireway
+module github.com/Aether-Runtime/wireway
 
 go 1.26.0
 

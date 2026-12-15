@@ -19,7 +19,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 const (

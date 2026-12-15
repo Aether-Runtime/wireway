@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/match"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/match"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 var DefaultLocalQueries = []string{
@@ -118,6 +118,17 @@ func OpenLocal(ctx context.Context) (*Server, error) {
 		GitHubBot:          bot,
 		GitHubBase:         fileCfg.GitHub.APIURL,
 	})
+}
+
+// OnPollStatus registers a callback invoked after each poll cycle with nil on
+// success or the first error encountered during that cycle.
+func (s *Server) OnPollStatus(fn func(error)) {
+	if s.poller == nil {
+		return
+	}
+	s.poller.mu.Lock()
+	s.poller.onStatus = fn
+	s.poller.mu.Unlock()
 }
 
 // StreamLocal runs the poller and streams normalized event messages in-process

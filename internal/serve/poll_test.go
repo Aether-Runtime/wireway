@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 func TestGitHubPollerLifecycleAndETag(t *testing.T) {
@@ -647,5 +647,60 @@ func TestNotificationsRespectQueryRepoScopeAndCheckSuites(t *testing.T) {
 	}
 	if !sawCheckFailed {
 		t.Fatalf("expected github.check.failed from check-suite startup_failure, got %d messages", len(msgs))
+	}
+}
+
+func TestPollerReportsStatusErrorAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	fail := true
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		shouldFail := fail
+		mu.Unlock()
+		if shouldFail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/notifications" {
+			json.NewEncoder(w).Encode([]any{})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:             ":memory:",
+		NoAuth:             true,
+		GitHubMode:         "poll",
+		GitHubQueries:      []string{"repo:acme/web is:issue"},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "tok",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	var statuses []string
+	srv.OnPollStatus(func(err error) {
+		if err != nil {
+			statuses = append(statuses, err.Error())
+		} else {
+			statuses = append(statuses, "ok")
+		}
+	})
+
+	srv.poller.tick(ctx)
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	srv.poller.tick(ctx)
+
+	if len(statuses) != 2 || !strings.Contains(statuses[0], "500") || statuses[1] != "ok" {
+		t.Fatalf("unexpected poll statuses: %v", statuses)
 	}
 }

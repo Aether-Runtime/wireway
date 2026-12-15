@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 type user struct{ Login string }

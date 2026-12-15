@@ -1,6 +1,6 @@
 package daemon
 
-import "wireway/internal/run"
+import "github.com/Aether-Runtime/wireway/internal/run"
 
 type waitTargets map[string]string
 

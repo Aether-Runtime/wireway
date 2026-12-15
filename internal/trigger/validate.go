@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/match"
-	"wireway/internal/render"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/match"
+	"github.com/Aether-Runtime/wireway/internal/render"
 )
 
 type validator struct {

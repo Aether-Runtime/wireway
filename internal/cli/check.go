@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"time"
 
-	"wireway/internal/check"
-	"wireway/internal/daemon"
-	"wireway/internal/serve"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/daemon"
+	"github.com/Aether-Runtime/wireway/internal/serve"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 func (o options) add(args []string) int {

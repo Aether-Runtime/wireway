@@ -9,8 +9,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"wireway/event"
-	"wireway/server/internal/db"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/server/internal/db"
 )
 
 func Serve(store *db.DB, account string, w http.ResponseWriter, r *http.Request) {

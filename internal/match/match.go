@@ -12,7 +12,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 func Type(pattern, kind string) bool {

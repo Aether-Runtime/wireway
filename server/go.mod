@@ -1,17 +1,17 @@
-module wireway/server
+module github.com/Aether-Runtime/wireway/server
 
 go 1.26.0
 
-replace wireway => ../
+replace github.com/Aether-Runtime/wireway => ../
 
 require (
+	github.com/Aether-Runtime/wireway v0.0.0
 	github.com/bradleyfalzon/ghinstallation/v2 v2.19.0
 	github.com/coder/websocket v1.8.16
 	github.com/google/go-github/v88 v88.0.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/rogpeppe/go-internal v1.16.0
 	golang.org/x/oauth2 v0.38.0
-	wireway v0.0.0
 )
 
 require (

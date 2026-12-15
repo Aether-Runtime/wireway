@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"wireway/internal/check"
-	"wireway/internal/run"
-	"wireway/internal/store"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/store"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 type Daemon struct {

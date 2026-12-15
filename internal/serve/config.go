@@ -11,8 +11,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"wireway/internal/check"
-	"wireway/internal/render"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/render"
 )
 
 type GitHubConfig struct {

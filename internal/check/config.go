@@ -14,9 +14,9 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/pelletier/go-toml/v2"
 
-	"wireway/internal/match"
-	"wireway/internal/render"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/internal/match"
+	"github.com/Aether-Runtime/wireway/internal/render"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 type Config struct {

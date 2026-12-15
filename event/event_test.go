@@ -7,8 +7,8 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"wireway/event"
-	"wireway/schema"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/schema"
 )
 
 func TestCatalog(t *testing.T) {

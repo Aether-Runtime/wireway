@@ -3,7 +3,7 @@ package store
 import (
 	"time"
 
-	"wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/run"
 )
 
 type Entry struct {

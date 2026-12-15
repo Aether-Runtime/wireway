@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/daemon"
-	"wireway/internal/serve"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/daemon"
+	"github.com/Aether-Runtime/wireway/internal/serve"
 )
 
 var Version = "dev"

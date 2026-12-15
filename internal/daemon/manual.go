@@ -4,7 +4,7 @@ import (
 	"io"
 	"os"
 
-	"wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/run"
 )
 
 func (d *Daemon) manual(req *Request, stdin io.Reader) Frame {

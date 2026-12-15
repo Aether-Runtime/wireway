@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 type linearPerson struct{ ID, Name, Email string }

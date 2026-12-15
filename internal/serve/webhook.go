@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 func verifyHMAC(key, sig string, body []byte) bool {

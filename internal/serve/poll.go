@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 type githubPoller struct {
@@ -28,6 +29,8 @@ type githubPoller struct {
 	rateReset       map[string]time.Time
 	nextNotifPoll   time.Time
 	notifNotAllowed bool
+	lastErr         string
+	onStatus        func(error)
 }
 
 func newGitHubPoller(db *store, api githubAPI, queries, events []string, interval time.Duration) *githubPoller {
@@ -48,7 +51,7 @@ func newGitHubPoller(db *store, api githubAPI, queries, events []string, interva
 }
 
 func (p *githubPoller) run(ctx context.Context) {
-	_ = p.pollOnce(ctx)
+	p.tick(ctx)
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 	for {
@@ -56,8 +59,34 @@ func (p *githubPoller) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_ = p.pollOnce(ctx)
+			p.tick(ctx)
 		}
+	}
+}
+
+func (p *githubPoller) tick(ctx context.Context) {
+	err := p.pollOnce(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	p.mu.Lock()
+	prev := p.lastErr
+	cb := p.onStatus
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	p.lastErr = msg
+	p.mu.Unlock()
+	if msg != prev {
+		if msg != "" {
+			fmt.Fprintf(os.Stderr, "wireway: github poll error: %s\n", msg)
+		} else {
+			fmt.Fprintf(os.Stderr, "wireway: github poll recovered\n")
+		}
+	}
+	if cb != nil {
+		cb(err)
 	}
 }
 

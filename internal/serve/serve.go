@@ -21,8 +21,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"wireway/event"
-	"wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/check"
 )
 
 var githubEvents = []string{
@@ -294,7 +294,6 @@ func Serve(ctx context.Context, opts Options) error {
 	httpServer := http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}

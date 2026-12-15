@@ -18,7 +18,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/rogpeppe/go-internal/testscript"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 func TestScript(t *testing.T) {

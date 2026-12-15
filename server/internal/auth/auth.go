@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"wireway/server/internal/db"
+	"github.com/Aether-Runtime/wireway/server/internal/db"
 )
 
 type Config struct {

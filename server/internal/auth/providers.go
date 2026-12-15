@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"wireway/server/internal/db"
+	"github.com/Aether-Runtime/wireway/server/internal/db"
 )
 
 type githubUser struct {

@@ -21,8 +21,8 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"wireway/server/internal/auth"
-	"wireway/server/internal/source/github"
+	"github.com/Aether-Runtime/wireway/server/internal/auth"
+	"github.com/Aether-Runtime/wireway/server/internal/source/github"
 )
 
 func TestDeviceFlow(t *testing.T) {

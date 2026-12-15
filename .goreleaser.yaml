@@ -15,7 +15,7 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w -X wireway/internal/cli.Version={{.Version}}
+      - -s -w -X github.com/Aether-Runtime/wireway/internal/cli.Version={{.Version}}
     goos:
       - darwin
       - linux
@@ -55,6 +55,11 @@ brews:
     license: Apache-2.0
     extra_install: |
       bin.install_symlink "wireway" => "ww"
+      pkgshare.install "examples"
+    caveats: |
+      Example scripts, prompts, and trigger templates were installed to:
+        #{pkgshare}/examples
     test: |
       assert_match version.to_s, shell_output("#{bin}/wireway version")
       assert_match version.to_s, shell_output("#{bin}/ww version")
+      assert_path_exists pkgshare/"examples/triggers/implement-github.toml"

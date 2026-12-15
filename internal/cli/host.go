@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"time"
 
-	"wireway/internal/check"
-	"wireway/internal/serve"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/serve"
 )
 
 const systemdUnit = `[Unit]

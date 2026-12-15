@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 var placeholder = regexp.MustCompile(`\{[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\}`)

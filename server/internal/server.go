@@ -10,13 +10,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"wireway/event"
-	"wireway/server/internal/auth"
-	"wireway/server/internal/db"
-	"wireway/server/internal/source/github"
-	"wireway/server/internal/source/linear"
-	"wireway/server/internal/source/webhook"
-	"wireway/server/internal/stream"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/server/internal/auth"
+	"github.com/Aether-Runtime/wireway/server/internal/db"
+	"github.com/Aether-Runtime/wireway/server/internal/source/github"
+	"github.com/Aether-Runtime/wireway/server/internal/source/linear"
+	"github.com/Aether-Runtime/wireway/server/internal/source/webhook"
+	"github.com/Aether-Runtime/wireway/server/internal/stream"
 )
 
 type Server struct {

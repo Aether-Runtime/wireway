@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"wireway/event"
-	"wireway/internal/check"
-	"wireway/internal/store"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/store"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 func configFingerprint(files []string) string {

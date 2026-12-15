@@ -1,7 +1,7 @@
 package run
 
 import (
-	"wireway/internal/render"
+	"github.com/Aether-Runtime/wireway/internal/render"
 )
 
 type Command struct {

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 func (a API) Normalize(ctx context.Context, kind string, body []byte) (string, []event.Event, error) {

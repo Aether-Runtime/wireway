@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/oauth2"
 
-	server "wireway/server/internal"
-	"wireway/server/internal/auth"
-	"wireway/server/internal/db"
-	"wireway/server/internal/source/github"
+	server "github.com/Aether-Runtime/wireway/server/internal"
+	"github.com/Aether-Runtime/wireway/server/internal/auth"
+	"github.com/Aether-Runtime/wireway/server/internal/db"
+	"github.com/Aether-Runtime/wireway/server/internal/source/github"
 )
 
 func main() {

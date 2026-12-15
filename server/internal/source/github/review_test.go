@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 const submitted = `{

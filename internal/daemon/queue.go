@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"wireway/internal/check"
-	"wireway/internal/run"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 type activeRun struct {

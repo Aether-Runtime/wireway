@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 func TestFilterOperators(t *testing.T) {

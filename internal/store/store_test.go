@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/run"
 )
 
 func journal(t *testing.T) *Store {

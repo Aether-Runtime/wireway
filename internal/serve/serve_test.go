@@ -17,7 +17,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 func signHMAC(secret string, body []byte) string {

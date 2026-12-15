@@ -16,6 +16,8 @@ The GitHub issue recipe (`implement-github.toml`) defines three `[[trigger]]` bl
 
 Because the branch name ties the three triggers together, `prompts/implement.md` tells the agent to stay on the current branch and never rename it or open the PR from a different branch.
 
+`claude-thread` invokes `claude -p` non-interactively. Configure the tools you want the agent to use in `.claude/settings.json` (or pass `--allowedTools ...`, or `--dangerously-skip-permissions` only in an isolated environment) so it can edit files, run tests, commit, push, and call `gh pr create`.
+
 The Linear variant (`implement.toml`) uses the issue identifier as its thread key and still uses `agent-turn` and `follow-pr` to register runtime subscriptions for reviews, CI, merge, and closure (restricting review reactions via `~/.config/wireway/reviewers` when present). Both recipes use `create-worktree` when the directory is absent: if the original branch is still checked out in the trash, the helper appends the new run ID to the branch name and starts from `origin/main`, leaving the old commits and checkout intact.
 
 After a merge or closure, `remove-worktree-if-safe` receives the PR's final `{head.sha}` and requires an exact match with the worktree's `HEAD`. This works for squash merges and closed PRs even when the branch tracks `origin/main`. A missing SHA or a newer local commit keeps the worktree in place. When invoked without a SHA argument, cleanup checks that the upstream branch contains `HEAD`, falling back to `origin/main` when no upstream is configured.

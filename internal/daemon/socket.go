@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/check"
-	"wireway/internal/hosted"
-	"wireway/internal/match"
-	"wireway/internal/run"
-	"wireway/internal/store"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/hosted"
+	"github.com/Aether-Runtime/wireway/internal/match"
+	"github.com/Aether-Runtime/wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/store"
 )
 
 type Request struct {

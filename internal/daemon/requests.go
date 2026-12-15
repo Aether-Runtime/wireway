@@ -5,10 +5,10 @@ import (
 	"io"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/render"
-	"wireway/internal/run"
-	"wireway/internal/store"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/render"
+	"github.com/Aether-Runtime/wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/store"
 )
 
 func (d *Daemon) request(req *Request, stdin io.Reader) Frame {

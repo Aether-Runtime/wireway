@@ -10,8 +10,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"wireway/event"
-	"wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/run"
 )
 
 //go:embed schema.sql

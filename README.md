@@ -26,7 +26,15 @@ queries = [
 ]
 ```
 
-And add the three-block lifecycle file to `~/.config/wireway/triggers/implement-github.toml` (copy [examples/bin](examples/bin) and [examples/prompts](examples/prompts) into `~/.config/wireway/`, and add `~/wt` to `roots` in `~/.config/wireway/config.toml`):
+And install the bundled example helpers and three-block lifecycle file (Homebrew installs `examples/` under `$(brew --prefix wireway)/share/wireway/examples`):
+
+```sh
+ex="$(brew --prefix wireway)/share/wireway/examples"
+cp -R "$ex/bin" "$ex/prompts" ~/.config/wireway/
+mkdir -p ~/wt/web
+```
+
+Add `~/wt` to `roots` in `~/.config/wireway/config.toml`, then save `~/.config/wireway/triggers/implement-github.toml`:
 
 ```toml
 # ~/.config/wireway/triggers/implement-github.toml
@@ -72,6 +80,8 @@ wireway status
 3. **PR merges or closes** → `cleanup` waits behind any active turn on the same thread, verifies `HEAD` matches `{head.sha}`, and moves the worktree to `~/.local/share/wireway/trash`.
 
 Existing open issues and PRs are baselined on the first poll without firing, and deterministic delivery IDs prevent duplicate runs across restarts and laptop sleep.
+
+> **Unattended agent permissions:** `claude -p` blocks file edits and shell commands unless permitted in your project's `.claude/settings.json` or via CLI flags passed to `claude-thread` (e.g. `--allowedTools`, or `--dangerously-skip-permissions` in an isolated environment). See [examples/README.md](examples/README.md).
 
 ## Trust model
 
@@ -133,6 +143,12 @@ A multi-tenant hosted relay (zero tunnels, GitHub App + Aether sign-in, waitlist
 Linux and macOS hosts need Go 1.26 or later. The CLI uses pure Go SQLite; the separate server module uses PostgreSQL.
 
 ```sh
+go install github.com/Aether-Runtime/wireway/cmd/wireway@latest
+```
+
+Or clone and build both binaries locally:
+
+```sh
 make build
 export PATH="$PWD/bin:$PATH"
 wireway check --static examples/triggers/
@@ -171,7 +187,6 @@ wireway triggers
 - `wireway on TYPE --match key=value --until OTHER_TYPE -- COMMAND` creates a runtime subscription bound to a thread and directory (useful when targets are only known at runtime).
 - `wireway status` shows stream status, queued work, red triggers, and skipped schedules.
 - Config and triggers live under `$XDG_CONFIG_HOME/wireway` (`~/.config/wireway`). Keep `secrets.toml` mode `0600`. State, SQLite DB, socket, and run logs live under `$XDG_STATE_HOME/wireway` (`~/.local/state/wireway`).
-- Coming from the previous name? Follow the [migration guide](docs/upgrade.md).
 
 ## Verify the build
 

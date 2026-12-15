@@ -5,6 +5,8 @@ checkout=$1
 branch=$2
 directory=$3
 
+git -C "$checkout" fetch --quiet origin main 2>/dev/null || true
+
 if git -C "$checkout" show-ref --verify --quiet "refs/heads/$branch"; then
   branch="$branch-$WIREWAY_RUN"
 fi

@@ -12,8 +12,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"wireway/event"
-	"wireway/internal/serve"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/serve"
 )
 
 func (d *Daemon) configureStream(server, token, localHash string) {
@@ -51,6 +51,13 @@ func (d *Daemon) connectLocal(ctx context.Context, key string) {
 			d.setStreamStatus(ctx, "error: "+err.Error())
 		} else {
 			d.setStreamStatus(ctx, "polling")
+			srv.OnPollStatus(func(pollErr error) {
+				if pollErr != nil {
+					d.setStreamStatus(ctx, "poll error: "+pollErr.Error())
+				} else {
+					d.setStreamStatus(ctx, "polling")
+				}
+			})
 			backoff = 500 * time.Millisecond
 			d.mu.Lock()
 			rawCursor := d.db.Get(key)

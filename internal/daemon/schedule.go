@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/store"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/store"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 func (d *Daemon) schedules(now time.Time) {

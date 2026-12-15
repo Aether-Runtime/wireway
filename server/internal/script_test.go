@@ -23,10 +23,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rogpeppe/go-internal/testscript"
 
-	"wireway/event"
-	"wireway/server/internal/auth"
-	"wireway/server/internal/db"
-	"wireway/server/internal/source/github"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/server/internal/auth"
+	"github.com/Aether-Runtime/wireway/server/internal/db"
+	"github.com/Aether-Runtime/wireway/server/internal/source/github"
 )
 
 func testDB(raw string) (*db.DB, func(), error) {

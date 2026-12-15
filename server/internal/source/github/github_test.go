@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 func TestForkAndSelf(t *testing.T) {

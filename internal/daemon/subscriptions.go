@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"wireway/event"
-	"wireway/internal/check"
-	"wireway/internal/match"
-	"wireway/internal/render"
-	"wireway/internal/run"
-	"wireway/internal/store"
-	"wireway/internal/trigger"
+	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/match"
+	"github.com/Aether-Runtime/wireway/internal/render"
+	"github.com/Aether-Runtime/wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/store"
+	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 type Subscription struct {

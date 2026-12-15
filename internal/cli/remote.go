@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"wireway/internal/check"
-	"wireway/internal/daemon"
-	"wireway/internal/hosted"
-	"wireway/internal/serve"
+	"github.com/Aether-Runtime/wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/daemon"
+	"github.com/Aether-Runtime/wireway/internal/hosted"
+	"github.com/Aether-Runtime/wireway/internal/serve"
 )
 
 func validRemoteArgs(command string, args []string) bool {

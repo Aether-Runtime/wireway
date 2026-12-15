@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"time"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 type githubAPI struct {

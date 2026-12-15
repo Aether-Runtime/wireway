@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"time"
 
-	"wireway/internal/check"
+	"github.com/Aether-Runtime/wireway/internal/check"
 )
 
 type IO struct {

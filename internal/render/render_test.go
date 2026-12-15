@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"wireway/event"
+	"github.com/Aether-Runtime/wireway/event"
 )
 
 func TestContexts(t *testing.T) {
