@@ -541,3 +541,111 @@ func TestCheckPollCoverage(t *testing.T) {
 		t.Fatalf("expected quoted org query to cover trigger, got %+v", probs)
 	}
 }
+
+func TestNotificationsRespectQueryRepoScopeAndCheckSuites(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	phase := 1
+	otherRepoHit := false
+
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		p := phase
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/notifications":
+			if p == 1 {
+				json.NewEncoder(w).Encode([]any{})
+				return
+			}
+			json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id":         "n-other",
+					"repository": map[string]any{"full_name": "other/monorepo"},
+					"subject":    map[string]any{"type": "PullRequest", "url": "https://api.github.com/repos/other/monorepo/pulls/999"},
+				},
+				{
+					"id":         "n-mine",
+					"repository": map[string]any{"full_name": "acme/web"},
+					"subject":    map[string]any{"type": "PullRequest", "url": "https://api.github.com/repos/acme/web/pulls/12"},
+				},
+			})
+		case "/repos/other/monorepo/pulls/999":
+			mu.Lock()
+			otherRepoHit = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusNotFound)
+		case "/search/issues":
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		case "/repos/acme/web/pulls/12":
+			json.NewEncoder(w).Encode(map[string]any{
+				"number":   12,
+				"title":    "PR 12",
+				"state":    "open",
+				"user":     map[string]any{"login": "alex"},
+				"head":     map[string]any{"ref": "ww-12", "sha": "deadbeef", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				"base":     map[string]any{"ref": "main", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				"html_url": "https://github.com/acme/web/pull/12",
+			})
+		case "/repos/acme/web/pulls/12/reviews", "/repos/acme/web/issues/12/comments":
+			json.NewEncoder(w).Encode([]any{})
+		case "/repos/acme/web/commits/deadbeef/check-runs":
+			json.NewEncoder(w).Encode(map[string]any{"check_runs": []any{}})
+		case "/repos/acme/web/commits/deadbeef/status":
+			json.NewEncoder(w).Encode(map[string]any{"statuses": []any{}})
+		case "/repos/acme/web/commits/deadbeef/check-suites":
+			json.NewEncoder(w).Encode(map[string]any{
+				"check_suites": []map[string]any{{
+					"id":                      777,
+					"status":                  "completed",
+					"conclusion":              "startup_failure",
+					"latest_check_runs_count": 0,
+					"app":                     map[string]any{"name": "GitHub Actions", "slug": "github-actions"},
+				}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:             ":memory:",
+		NoAuth:             true,
+		GitHubMode:         "poll",
+		GitHubQueries:      []string{"repo:acme/web is:pr author:@me"},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "tok",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if otherRepoHit {
+		t.Fatal("poller fetched notification PR from out-of-scope repo other/monorepo")
+	}
+	msgs, _ := srv.db.Read(ctx, 0)
+	var sawCheckFailed bool
+	for _, m := range msgs {
+		var ev event.Event
+		_ = event.DecodeJSON(m.Event, &ev)
+		if ev.Type == "github.check.failed" && ev.Data["branch"] == "ww-12" && ev.Data["name"] == "GitHub Actions" {
+			sawCheckFailed = true
+		}
+	}
+	if !sawCheckFailed {
+		t.Fatalf("expected github.check.failed from check-suite startup_failure, got %d messages", len(msgs))
+	}
+}

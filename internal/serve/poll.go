@@ -119,6 +119,19 @@ type ghCheckRunsResponse struct {
 	} `json:"check_runs"`
 }
 
+type ghCheckSuitesResponse struct {
+	CheckSuites []struct {
+		ID                   int64  `json:"id"`
+		Status               string `json:"status"`
+		Conclusion           string `json:"conclusion"`
+		LatestCheckRunsCount int    `json:"latest_check_runs_count"`
+		App                  struct {
+			Name string `json:"name"`
+			Slug string `json:"slug"`
+		} `json:"app"`
+	} `json:"check_suites"`
+}
+
 type ghNotification struct {
 	ID         string `json:"id"`
 	UpdatedAt  string `json:"updated_at"`
@@ -268,6 +281,26 @@ func subjectNumber(subjectURL string) int {
 	return n
 }
 
+func (p *githubPoller) allowsNotificationRepo(repo string) bool {
+	if len(p.queries) == 0 {
+		return true
+	}
+	parsed := make([]parsedPollQuery, len(p.queries))
+	for i, q := range p.queries {
+		pq := parsePollQuery(q)
+		if len(pq.repos) == 0 && len(pq.orgs) == 0 {
+			return true
+		}
+		parsed[i] = pq
+	}
+	for _, pq := range parsed {
+		if pq.matchesRepoScope(repo, false) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *githubPoller) pollNotifications(ctx context.Context) error {
 	p.mu.Lock()
 	disabled := p.notifNotAllowed
@@ -295,7 +328,7 @@ func (p *githubPoller) pollNotifications(ctx context.Context) error {
 		for _, n := range threads {
 			repo := n.Repository.FullName
 			num := subjectNumber(n.Subject.URL)
-			if !ValidRepo(repo) || num < 1 {
+			if !ValidRepo(repo) || num < 1 || !p.allowsNotificationRepo(repo) {
 				continue
 			}
 			switch n.Subject.Type {
@@ -566,6 +599,14 @@ func (p *githubPoller) seedPRSubresources(ctx context.Context, snap *prSnapshot)
 				}
 			}
 		}
+		var suites ghCheckSuitesResponse
+		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/commits/%s/check-suites?per_page=100", snap.Repo, snap.HeadSHA), &suites); err == nil {
+			for _, s := range suites.CheckSuites {
+				if s.LatestCheckRunsCount == 0 && isFailedCheckConclusion(s.Conclusion) {
+					snap.SeenChecks["suite:"+strconv.FormatInt(s.ID, 10)] = true
+				}
+			}
+		}
 	}
 }
 
@@ -816,6 +857,40 @@ func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error
 			ev := event.New("github.check.failed", subject, fields)
 			id := fmt.Sprintf("poll:status:%s#%d:%s:%d", snap.Repo, snap.Number, snap.HeadSHA, s.ID)
 			if err := p.emit(ctx, snap.Repo, id, ev, s.Creator.Login); err != nil {
+				return err
+			}
+			snap.SeenChecks[checkKey] = true
+		}
+	}
+
+	var suites ghCheckSuitesResponse
+	suitesPath := fmt.Sprintf("/repos/%s/commits/%s/check-suites?per_page=100", snap.Repo, snap.HeadSHA)
+	if modified, err := p.getConditional(ctx, suitesPath, &suites); err == nil && modified {
+		for _, s := range suites.CheckSuites {
+			if s.Status != "completed" || s.LatestCheckRunsCount > 0 || !isFailedCheckConclusion(s.Conclusion) {
+				continue
+			}
+			checkKey := "suite:" + strconv.FormatInt(s.ID, 10)
+			if snap.SeenChecks[checkKey] {
+				continue
+			}
+			name := s.App.Name
+			if name == "" {
+				name = s.App.Slug
+			}
+			fields := event.Data{
+				"name":   name,
+				"branch": snap.HeadRef,
+				"sha":    snap.HeadSHA,
+				"pr":     snap.Number,
+			}
+			actor := s.App.Slug
+			if actor != "" && !strings.HasSuffix(actor, "[bot]") {
+				actor += "[bot]"
+			}
+			ev := event.New("github.check.failed", subject, fields)
+			id := fmt.Sprintf("poll:checksuite:%s#%d:%s:%d", snap.Repo, snap.Number, snap.HeadSHA, s.ID)
+			if err := p.emit(ctx, snap.Repo, id, ev, actor); err != nil {
 				return err
 			}
 			snap.SeenChecks[checkKey] = true
