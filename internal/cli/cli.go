@@ -2,15 +2,18 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
+	"github.com/Aether-Runtime/wireway/internal/check"
 	"github.com/Aether-Runtime/wireway/internal/daemon"
 	"github.com/Aether-Runtime/wireway/internal/serve"
 )
@@ -34,9 +37,8 @@ const usage = `wireway — run commands when events happen
   wireway run [--dir D] [--ensure CMD] [--thread KEY] [--detach] -- COMMAND ...
   wireway runs [--active] [--count] [--trigger NAME] [--dir D] [--since TIME]
   wireway runs log|wait|cancel ID
-  wireway on TYPE [--match key=value] [--pr N] [--branch B] [--issue ID]
-           [--until TYPE] [--once] [--since TIME] [--secret NAME] [--time D]
-           [--dir D] [--thread KEY] -- COMMAND ...
+  wireway on TYPE [--match key=value] [--until TYPE] [--once] [--since TIME]
+           [--secret NAME] [--time D] [--dir D] [--thread KEY] -- COMMAND ...
   wireway subs [rm ID]                               wireway status
   wireway events [--on TYPE] [--follow]              wireway events replay|schema ID_OR_TYPE
   wireway daemon [install|uninstall]
@@ -89,6 +91,46 @@ func Main(argv []string) int {
 	return opt.call(request)
 }
 
+func serveConfigPath() string {
+	return filepath.Join(check.ConfigDir(), "serve.toml")
+}
+
+func defaultServerDBPath() string {
+	return filepath.Join(check.State(), "server.db")
+}
+
+type localSource struct{}
+
+func (localSource) Fingerprint() string {
+	path := serveConfigPath()
+	h := sha256.New()
+	info, err := os.Stat(path)
+	if err != nil {
+		fmt.Fprintf(h, "%q %v", path, err)
+		return fmt.Sprintf("%x", h.Sum(nil))
+	}
+	data, err := os.ReadFile(path)
+	fmt.Fprintf(h, "%q %v %d %v ", path, info.Mode(), len(data), err)
+	h.Write(data)
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func (localSource) Stream(ctx context.Context, after int64, onStatus func(error), emit func(event.Message) error) error {
+	extraPath := ""
+	if cfg, err := check.Read(); err == nil {
+		extraPath = cfg.Path
+	}
+	srv, err := serve.OpenLocal(ctx, serveConfigPath(), defaultServerDBPath(), extraPath)
+	if err != nil {
+		return err
+	}
+	defer srv.Close()
+	if onStatus != nil {
+		srv.OnPollStatus(onStatus)
+	}
+	return srv.StreamLocal(ctx, after, emit)
+}
+
 func (o options) daemon(args []string) int {
 	if len(args) == 1 && (args[0] == "install" || args[0] == "uninstall") {
 		return o.service(args[0])
@@ -98,14 +140,18 @@ func (o options) daemon(args []string) int {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := daemon.Serve(ctx); err != nil {
+	if err := daemon.Serve(ctx, localSource{}); err != nil {
 		return o.fail(75, err)
 	}
 	return 0
 }
 
 func (o options) serve(args []string) int {
-	fileCfg, err := serve.LoadConfig(o.get("config"), o.has("config"))
+	cfgPath := o.get("config")
+	if cfgPath == "" {
+		cfgPath = serveConfigPath()
+	}
+	fileCfg, err := serve.LoadConfig(cfgPath, o.has("config"))
 	if err != nil {
 		return o.fail(1, err)
 	}
@@ -118,10 +164,14 @@ func (o options) serve(args []string) int {
 		}
 		return fromFile
 	}
+	dbPath := pick("db", "WIREWAY_DB", fileCfg.DB)
+	if dbPath == "" {
+		dbPath = defaultServerDBPath()
+	}
 	noAuth := fileCfg.NoAuth || o.has("no-auth") || os.Getenv("WIREWAY_NO_AUTH") == "1" || strings.EqualFold(os.Getenv("WIREWAY_NO_AUTH"), "true")
 	if len(args) == 1 && args[0] == "credentials" {
 		creds, err := serve.ReadCredentials(context.Background(), serve.Options{
-			DBPath:       pick("db", "WIREWAY_DB", fileCfg.DB),
+			DBPath:       dbPath,
 			Token:        pick("token", "WIREWAY_TOKEN", ""),
 			NoAuth:       noAuth,
 			GitHubSecret: os.Getenv("GITHUB_WEBHOOK_SECRET"),
@@ -165,11 +215,15 @@ func (o options) serve(args []string) int {
 	if len(o.flags["poll-github"]) > 0 && mode == "" {
 		mode = "poll"
 	}
-	ghToken, ghSource := serve.ResolveGitHubTokenFor(fileCfg.GitHub.APIURL)
+	extraPath := ""
+	if cfg, err := check.Read(); err == nil {
+		extraPath = cfg.Path
+	}
+	ghToken, ghSource := serve.ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, extraPath)
 	opts := serve.Options{
 		Listen:             pick("listen", "WIREWAY_LISTEN", fileCfg.Listen),
 		PublicURL:          pick("public-url", "WIREWAY_PUBLIC_URL", fileCfg.PublicURL),
-		DBPath:             pick("db", "WIREWAY_DB", fileCfg.DB),
+		DBPath:             dbPath,
 		Token:              pick("token", "WIREWAY_TOKEN", ""),
 		NoAuth:             noAuth,
 		GitHubMode:         mode,

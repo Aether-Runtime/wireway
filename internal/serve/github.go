@@ -84,6 +84,7 @@ func (i ghItem) prFields(base ghRepo) event.Data {
 		"fork": i.Head.Repo.isForkOf(base),
 	}
 	fields["branch"] = i.Head.Ref
+	fields["pr"] = i.Number
 	fields["base"] = i.Base.Ref
 	fields["draft"] = i.Draft
 	return fields
@@ -251,6 +252,7 @@ func (a githubAPI) comment(ctx context.Context, d ghDelivery) (event.Event, erro
 		fields = d.Issue.issueFields()
 		fields["head"] = event.Data{"ref": "", "sha": "", "fork": false}
 		fields["branch"] = ""
+		fields["pr"] = d.Issue.Number
 		fields["base"] = ""
 		fields["draft"] = d.Issue.Draft
 	}

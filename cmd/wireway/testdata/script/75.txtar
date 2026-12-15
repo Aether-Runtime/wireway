@@ -1,7 +1,7 @@
 exec python3 $HARNESS case.py
 -- case.py --
 start()
-on(ci, "--pr", 130)
+on(ci, "--match", "pr=130")
 emit(ci, pr=131)
 assert not jobs()
 emit(ci, pr=130)

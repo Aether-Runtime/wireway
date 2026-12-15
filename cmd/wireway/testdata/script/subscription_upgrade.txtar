@@ -4,7 +4,7 @@ import hashlib
 
 
 def previous_key(sub):
-    fields = [sub["thread"], sub["type"], sub["match"], 0, "", "", sub["command"]]
+    fields = [sub["thread"], sub["type"], sub["match"], sub["command"]]
     wire = json.dumps(fields, separators=(",", ":")).encode()
     return hashlib.sha256(wire).hexdigest()
 

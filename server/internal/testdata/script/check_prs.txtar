@@ -4,7 +4,7 @@ import hashlib, hmac
 
 start()
 for n in [130, 131]:
-    on(ci, "--pr", str(n), cmd=f"echo {n}")
+    on(ci, "--match", f"pr={n}", cmd=f"echo {n}")
 body = json.dumps(
     dict(
         action="completed",

@@ -37,7 +37,7 @@ func (o options) remote(command string, args []string) int {
 		return o.fail(64, usage)
 	}
 	if command == "token" && os.Getenv("WIREWAY_SOCKET") != "" {
-		return o.call(daemon.Request{Op: "token", ID: o.get("repo")})
+		return o.call(daemon.Request{Op: "token", Source: args[0], Params: map[string]string{"repo": o.get("repo")}})
 	}
 	cfg, err := check.Read()
 	if err != nil {
@@ -57,7 +57,7 @@ func (o options) remote(command string, args []string) int {
 		}
 		return o.createHook(client, args[1])
 	case "token":
-		token, err := client.InstallationToken(context.Background(), o.get("repo"))
+		token, err := client.SourceToken(context.Background(), args[0], map[string]string{"repo": o.get("repo")})
 		if err != nil {
 			return o.fail(1, err)
 		}
@@ -147,7 +147,7 @@ func (o options) hookGitHub(client hosted.Client, repo string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cfg, err := client.GitHubWebhook(ctx)
+	cfg, err := client.WebhookInfo(ctx, "github")
 	if err != nil {
 		if errors.Is(err, hosted.ErrUnsupported) {
 			return o.fail(1, "server does not support repo webhooks; use wireway connect github")
@@ -171,7 +171,7 @@ func (o options) hookGitHub(client hosted.Client, repo string) int {
 		return o.fail(1, err)
 	}
 	ghArgs := []string{"api"}
-	if fileCfg, err := serve.LoadConfig("", false); err == nil {
+	if fileCfg, err := serve.LoadConfig(serveConfigPath(), false); err == nil {
 		if host := serve.GitHubHostname(fileCfg.GitHub.APIURL); host != "" {
 			ghArgs = append(ghArgs, "--hostname", host)
 		}

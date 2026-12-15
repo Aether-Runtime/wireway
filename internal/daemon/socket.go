@@ -20,6 +20,8 @@ import (
 type Request struct {
 	Op     string
 	ID     string
+	Source string
+	Params map[string]string
 	Parent string
 
 	Dir    string
@@ -76,7 +78,7 @@ func (d *Daemon) handle(conn net.Conn) {
 	}
 	switch req.Op {
 	case "token":
-		send(d.installationToken(req.ID))
+		send(d.sourceToken(req.Source, req.Params))
 	case "events":
 		d.streamEvents(req, send)
 	default:
@@ -205,15 +207,15 @@ func runResult(job run.Job, operation string) Frame {
 	return frame
 }
 
-func (d *Daemon) installationToken(repo string) Frame {
+func (d *Daemon) sourceToken(source string, params map[string]string) Frame {
 	d.mu.Lock()
 	server := d.cfg.Server
 	d.mu.Unlock()
 	if server == "" || server == "local" {
-		return problem(1, "installation tokens require a hosted event server")
+		return problem(1, "source tokens require a hosted event server")
 	}
 	client := hosted.Client{Server: server, Token: check.Token()}
-	token, err := client.InstallationToken(d.ctx, repo)
+	token, err := client.SourceToken(d.ctx, source, params)
 	if err != nil {
 		return problem(1, err.Error())
 	}

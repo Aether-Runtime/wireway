@@ -7,7 +7,7 @@ import (
 
 func TestCommandBoundary(t *testing.T) {
 	command := []string{"echo", "--json", "a b", "--pr", "13", "--"}
-	args := append([]string{"on", "github.check.failed", "--dir", ".", "--pr=5", "--"}, command...)
+	args := append([]string{"on", "github.check.failed", "--dir", ".", "--match=pr=5", "--"}, command...)
 	opts, err := parse(args)
 	if err != nil {
 		t.Fatal(err)
@@ -16,7 +16,7 @@ func TestCommandBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opts.json || req.Sub.PR != 5 || !slices.Equal(req.Sub.Args, command) {
+	if opts.json || req.Sub.Match["pr"] != int64(5) || !slices.Equal(req.Sub.Args, command) {
 		t.Fatalf("changed command: %#v", req.Sub)
 	}
 }

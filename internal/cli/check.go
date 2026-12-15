@@ -7,11 +7,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Aether-Runtime/wireway/internal/check"
 	"github.com/Aether-Runtime/wireway/internal/daemon"
+	"github.com/Aether-Runtime/wireway/internal/match"
 	"github.com/Aether-Runtime/wireway/internal/serve"
 	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
@@ -155,7 +157,7 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 		}
 	}
 	if !static && cfg.Server == "local" {
-		problems = append(problems, serve.CheckLocalPollCoverage(allSpecs, seen)...)
+		problems = append(problems, checkLocalPollCoverage(allSpecs, seen)...)
 	}
 	return problems
 }
@@ -173,7 +175,94 @@ func localPollProblems(paths []string) []trigger.Problem {
 			specs = append(specs, spec)
 		}
 	}
-	return serve.CheckLocalPollCoverage(specs, fileByTrigger)
+	return checkLocalPollCoverage(specs, fileByTrigger)
+}
+
+func matchStrings(v any) []string {
+	switch raw := v.(type) {
+	case string:
+		if raw != "" {
+			return []string{raw}
+		}
+	case []any:
+		var out []string
+		for _, item := range raw {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []string:
+		var out []string
+		for _, s := range raw {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func checkLocalPollCoverage(specs []trigger.Trigger, fileByTrigger map[string]string) []trigger.Problem {
+	cfgPath := serveConfigPath()
+	fileCfg, err := serve.LoadConfig(cfgPath, false)
+	if err != nil {
+		return []trigger.Problem{{File: cfgPath, Line: 1, Level: "error", Message: err.Error()}}
+	}
+	queries := fileCfg.GitHub.Queries
+	if len(queries) == 0 {
+		queries = serve.DefaultLocalQueries
+	}
+	var problems []trigger.Problem
+	for _, spec := range specs {
+		file := fileByTrigger[spec.Name]
+		if file == "" {
+			file = cfgPath
+		}
+		var watchesIssueLabeled, watchesPR bool
+		for _, pat := range spec.On {
+			for _, kind := range match.Types(pat) {
+				if kind == "github.issue.labeled" {
+					watchesIssueLabeled = true
+				}
+				if kind == "github.check.failed" || strings.HasPrefix(kind, "github.pull_request.") {
+					watchesPR = true
+				}
+			}
+		}
+		repos := matchStrings(spec.Match["repo"])
+		if len(repos) == 0 {
+			continue
+		}
+		if watchesIssueLabeled {
+			for _, label := range matchStrings(spec.Match["label"]) {
+				for _, repo := range repos {
+					if !serve.PollQueriesCoverIssue(queries, repo, label) {
+						problems = append(problems, trigger.Problem{
+							File:    file,
+							Line:    1,
+							Level:   "warning",
+							Message: fmt.Sprintf("trigger %s watches %s label:%s, but no poll query covers it", spec.Name, repo, label),
+						})
+					}
+				}
+			}
+		}
+		if watchesPR {
+			for _, repo := range repos {
+				if !serve.PollQueriesCoverPRs(queries, repo) {
+					problems = append(problems, trigger.Problem{
+						File:    file,
+						Line:    1,
+						Level:   "warning",
+						Message: fmt.Sprintf("trigger %s watches PRs on %s, but no poll query covers PRs for it", spec.Name, repo),
+					})
+				}
+			}
+		}
+	}
+	return problems
 }
 
 func (o options) check(paths []string, static bool) int {

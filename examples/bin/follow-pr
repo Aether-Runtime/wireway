@@ -10,7 +10,7 @@ pr_for_current_commit() {
 subscribe() {
   event=$1
   shift
-  wireway on "$event" --pr "$pr" --match repo="$repo" --since "$created_at" "$@"
+  wireway on "$event" --match pr="$pr" --match repo="$repo" --since "$created_at" "$@"
 }
 
 branch=$(git branch --show-current)

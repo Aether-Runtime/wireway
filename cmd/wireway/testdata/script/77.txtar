@@ -1,6 +1,6 @@
 exec python3 $HARNESS case.py
 -- case.py --
 start()
-on(merge, "--pr", 130, "--once")
-emit(merge, number=131)
+on(merge, "--match", "pr=130", "--once")
+emit(merge, number=131, pr=131)
 assert len(subs()) == 1 and not jobs()

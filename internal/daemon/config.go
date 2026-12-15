@@ -39,8 +39,11 @@ func configFingerprint(files []string) string {
 func (d *Daemon) reload(force bool) []trigger.Problem {
 	base := check.ConfigDir()
 	files, _ := filepath.Glob(base + "/triggers/*.toml")
-	servePath := base + "/serve.toml"
-	fingerprint := configFingerprint(append(files, base+"/config.toml", base+"/secrets.toml", servePath, check.State()+"/token"))
+	localHash := ""
+	if d.local != nil {
+		localHash = d.local.Fingerprint()
+	}
+	fingerprint := configFingerprint(append(files, base+"/config.toml", base+"/secrets.toml", check.State()+"/token")) + ":" + localHash
 	if !force && fingerprint == d.configHash {
 		return nil
 	}
@@ -49,11 +52,11 @@ func (d *Daemon) reload(force bool) []trigger.Problem {
 	token := check.Token()
 	problems := d.loadTriggers(files)
 	d.db.Atomic(d.recordRedTriggers)
-	localHash := ""
+	streamLocal := ""
 	if d.cfg.Server == "local" {
-		localHash = configFingerprint([]string{servePath})
+		streamLocal = localHash
 	}
-	d.configureStream(d.cfg.Server, token, localHash)
+	d.configureStream(d.cfg.Server, token, streamLocal)
 	return problems
 }
 

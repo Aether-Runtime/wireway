@@ -12,9 +12,6 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/check"
-	"github.com/Aether-Runtime/wireway/internal/match"
-	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 var DefaultLocalQueries = []string{
@@ -45,12 +42,12 @@ func ghHostname(apiURL string) string {
 	return host
 }
 
-func lookupGH() string {
+func lookupGH(extraPath string) string {
 	if p, err := exec.LookPath("gh"); err == nil {
 		return p
 	}
-	if cfg, err := check.Read(); err == nil && cfg.Path != "" {
-		for _, dir := range filepath.SplitList(cfg.Path) {
+	if extraPath != "" {
+		for _, dir := range filepath.SplitList(extraPath) {
 			if dir == "" {
 				continue
 			}
@@ -64,10 +61,10 @@ func lookupGH() string {
 }
 
 func ResolveGitHubToken() (string, string) {
-	return ResolveGitHubTokenFor("")
+	return ResolveGitHubTokenFor("", "")
 }
 
-func ResolveGitHubTokenFor(apiURL string) (string, string) {
+func ResolveGitHubTokenFor(apiURL, extraPath string) (string, string) {
 	if token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); token != "" {
 		return token, "GITHUB_TOKEN"
 	}
@@ -79,7 +76,7 @@ func ResolveGitHubTokenFor(apiURL string) (string, string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, lookupGH(), args...).Output()
+	out, err := exec.CommandContext(ctx, lookupGH(extraPath), args...).Output()
 	if err != nil {
 		return "", ""
 	}
@@ -90,10 +87,10 @@ func ResolveGitHubTokenFor(apiURL string) (string, string) {
 }
 
 func ResolveGitHubLogin() string {
-	return ResolveGitHubLoginFor("")
+	return ResolveGitHubLoginFor("", "")
 }
 
-func ResolveGitHubLoginFor(apiURL string) string {
+func ResolveGitHubLoginFor(apiURL, extraPath string) string {
 	args := []string{"api"}
 	if host := ghHostname(apiURL); host != "" {
 		args = append(args, "--hostname", host)
@@ -101,18 +98,18 @@ func ResolveGitHubLoginFor(apiURL string) string {
 	args = append(args, "user", "--jq", ".login")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, lookupGH(), args...).Output()
+	out, err := exec.CommandContext(ctx, lookupGH(extraPath), args...).Output()
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
 }
 
-// OpenLocal opens the event server in-process (no TCP listener) using
-// ~/.config/wireway/serve.toml when present, defaulting to GitHub poll mode
+// OpenLocal opens the event server in-process (no TCP listener) using the
+// provided serve.toml path (when present), defaulting to GitHub poll mode
 // via GITHUB_TOKEN or `gh auth token`.
-func OpenLocal(ctx context.Context) (*Server, error) {
-	fileCfg, err := LoadConfig("", false)
+func OpenLocal(ctx context.Context, configPath, defaultDBPath, extraPath string) (*Server, error) {
+	fileCfg, err := LoadConfig(configPath, false)
 	if err != nil {
 		return nil, err
 	}
@@ -127,14 +124,18 @@ func OpenLocal(ctx context.Context) (*Server, error) {
 	if len(queries) == 0 {
 		queries = DefaultLocalQueries
 	}
-	ghToken, ghSource := ResolveGitHubTokenFor(fileCfg.GitHub.APIURL)
+	dbPath := fileCfg.DB
+	if dbPath == "" {
+		dbPath = defaultDBPath
+	}
+	ghToken, ghSource := ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, extraPath)
 	bot := os.Getenv("GITHUB_BOT")
 	if bot == "" {
 		bot = fileCfg.GitHub.Bot
 	}
 	return Open(ctx, Options{
 		NoAuth:             true,
-		DBPath:             fileCfg.DB,
+		DBPath:             dbPath,
 		GitHubMode:         "poll",
 		GitHubEvents:       fileCfg.GitHub.Events,
 		GitHubQueries:      queries,
@@ -305,102 +306,24 @@ func (q parsedPollQuery) coversRepoPRs(repo string) bool {
 	return q.matchesRepoScope(repo, true)
 }
 
-func matchStrings(v any) []string {
-	switch raw := v.(type) {
-	case string:
-		if raw != "" {
-			return []string{raw}
+// PollQueriesCoverIssue reports whether any GitHub search query in queries
+// covers unassigned issues in repo carrying label.
+func PollQueriesCoverIssue(queries []string, repo, label string) bool {
+	for _, q := range queries {
+		if parsePollQuery(q).coversIssueLabel(repo, label) {
+			return true
 		}
-	case []any:
-		var out []string
-		for _, item := range raw {
-			if s, ok := item.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	case []string:
-		var out []string
-		for _, s := range raw {
-			if s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
 	}
-	return nil
+	return false
 }
 
-// CheckLocalPollCoverage warns when installed triggers watch GitHub repos/labels
-// that are not covered by the configured local poll queries.
-func CheckLocalPollCoverage(specs []trigger.Trigger, fileByTrigger map[string]string) []trigger.Problem {
-	fileCfg, err := LoadConfig("", false)
-	if err != nil {
-		return []trigger.Problem{{File: DefaultConfigPath(), Line: 1, Level: "error", Message: err.Error()}}
-	}
-	queries := fileCfg.GitHub.Queries
-	if len(queries) == 0 {
-		queries = DefaultLocalQueries
-	}
-	return checkPollCoverage(specs, fileByTrigger, queries)
-}
-
-func checkPollCoverage(specs []trigger.Trigger, fileByTrigger map[string]string, queries []string) []trigger.Problem {
-	parsed := make([]parsedPollQuery, len(queries))
-	for i, q := range queries {
-		parsed[i] = parsePollQuery(q)
-	}
-	var problems []trigger.Problem
-	for _, spec := range specs {
-		file := fileByTrigger[spec.Name]
-		if file == "" {
-			file = DefaultConfigPath()
-		}
-		var watchesIssueLabeled, watchesPR bool
-		for _, pat := range spec.On {
-			for _, kind := range match.Types(pat) {
-				if kind == "github.issue.labeled" {
-					watchesIssueLabeled = true
-				}
-				if kind == "github.check.failed" || strings.HasPrefix(kind, "github.pull_request.") {
-					watchesPR = true
-				}
-			}
-		}
-		repos := matchStrings(spec.Match["repo"])
-		if len(repos) == 0 {
-			continue
-		}
-		if watchesIssueLabeled {
-			for _, label := range matchStrings(spec.Match["label"]) {
-				for _, repo := range repos {
-					if !slices.ContainsFunc(parsed, func(q parsedPollQuery) bool {
-						return q.coversIssueLabel(repo, label)
-					}) {
-						problems = append(problems, trigger.Problem{
-							File:    file,
-							Line:    1,
-							Level:   "warning",
-							Message: fmt.Sprintf("trigger %s watches %s label:%s, but no poll query covers it", spec.Name, repo, label),
-						})
-					}
-				}
-			}
-		}
-		if watchesPR {
-			for _, repo := range repos {
-				if !slices.ContainsFunc(parsed, func(q parsedPollQuery) bool {
-					return q.coversRepoPRs(repo)
-				}) {
-					problems = append(problems, trigger.Problem{
-						File:    file,
-						Line:    1,
-						Level:   "warning",
-						Message: fmt.Sprintf("trigger %s watches PRs on %s, but no poll query covers PRs for it", spec.Name, repo),
-					})
-				}
-			}
+// PollQueriesCoverPRs reports whether any GitHub search query in queries
+// covers pull requests in repo.
+func PollQueriesCoverPRs(queries []string, repo string) bool {
+	for _, q := range queries {
+		if parsePollQuery(q).coversRepoPRs(repo) {
+			return true
 		}
 	}
-	return problems
+	return false
 }

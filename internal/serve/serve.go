@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,7 +21,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/check"
 )
 
 var githubEvents = []string{
@@ -119,7 +117,7 @@ type Credentials struct {
 func ReadCredentials(ctx context.Context, opts Options) (Credentials, error) {
 	dbPath := opts.DBPath
 	if dbPath == "" {
-		dbPath = filepath.Join(check.State(), "server.db")
+		dbPath = "server.db"
 	}
 	if dbPath != ":memory:" {
 		if _, err := os.Stat(dbPath); err != nil {
@@ -197,7 +195,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	}
 	dbPath := opts.DBPath
 	if dbPath == "" {
-		dbPath = filepath.Join(check.State(), "server.db")
+		dbPath = "server.db"
 	}
 	st, err := openStore(ctx, dbPath)
 	if err != nil {

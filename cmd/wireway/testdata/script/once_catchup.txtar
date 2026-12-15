@@ -4,8 +4,8 @@ start()
 emit(merge)
 args = [
     merge,
-    "--pr",
-    "130",
+    "--match",
+    "pr=130",
     "--since",
     "2020-01-01T00:00:00Z",
     "--once",

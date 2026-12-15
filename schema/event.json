@@ -93,6 +93,9 @@
             },
             "repo": {
               "type": "string"
+            },
+            "pr": {
+              "type": "integer"
             }
           },
           "required": [
@@ -106,7 +109,8 @@
             "author",
             "labels",
             "branch",
-            "repo"
+            "repo",
+            "pr"
           ],
           "additionalProperties": false
         }
@@ -214,6 +218,9 @@
             },
             "repo": {
               "type": "string"
+            },
+            "pr": {
+              "type": "integer"
             }
           },
           "required": [
@@ -227,7 +234,8 @@
             "author",
             "labels",
             "branch",
-            "repo"
+            "repo",
+            "pr"
           ],
           "additionalProperties": false
         }
@@ -335,6 +343,9 @@
             },
             "repo": {
               "type": "string"
+            },
+            "pr": {
+              "type": "integer"
             }
           },
           "required": [
@@ -348,7 +359,8 @@
             "author",
             "labels",
             "branch",
-            "repo"
+            "repo",
+            "pr"
           ],
           "additionalProperties": false
         }
@@ -456,6 +468,9 @@
             },
             "repo": {
               "type": "string"
+            },
+            "pr": {
+              "type": "integer"
             }
           },
           "required": [
@@ -469,7 +484,8 @@
             "author",
             "labels",
             "branch",
-            "repo"
+            "repo",
+            "pr"
           ],
           "additionalProperties": false
         }
@@ -577,6 +593,9 @@
             },
             "repo": {
               "type": "string"
+            },
+            "pr": {
+              "type": "integer"
             }
           },
           "required": [
@@ -590,7 +609,8 @@
             "author",
             "labels",
             "branch",
-            "repo"
+            "repo",
+            "pr"
           ],
           "additionalProperties": false
         }
@@ -742,6 +762,9 @@
             },
             "repo": {
               "type": "string"
+            },
+            "pr": {
+              "type": "integer"
             }
           },
           "required": [
@@ -756,7 +779,8 @@
             "labels",
             "review",
             "branch",
-            "repo"
+            "repo",
+            "pr"
           ],
           "additionalProperties": false
         }
@@ -880,6 +904,9 @@
             },
             "repo": {
               "type": "string"
+            },
+            "pr": {
+              "type": "integer"
             }
           },
           "required": [
@@ -894,7 +921,8 @@
             "labels",
             "comment",
             "branch",
-            "repo"
+            "repo",
+            "pr"
           ],
           "additionalProperties": false
         }
@@ -1577,11 +1605,15 @@
                 "author"
               ],
               "additionalProperties": false
+            },
+            "identifier": {
+              "type": "string"
             }
           },
           "required": [
             "issue",
-            "comment"
+            "comment",
+            "identifier"
           ],
           "additionalProperties": false
         }

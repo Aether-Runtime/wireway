@@ -4,15 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
-
-	"github.com/Aether-Runtime/wireway/internal/check"
-	"github.com/Aether-Runtime/wireway/internal/render"
 )
 
 type GitHubConfig struct {
@@ -37,16 +33,21 @@ type FileConfig struct {
 	Linear    LinearConfig `toml:"linear"`
 }
 
-func DefaultConfigPath() string {
-	return filepath.Join(check.ConfigDir(), "serve.toml")
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		return os.Getenv("HOME") + p[1:]
+	}
+	return p
 }
 
 func LoadConfig(path string, explicit bool) (FileConfig, error) {
 	if path == "" {
-		path = DefaultConfigPath()
-	} else {
-		path = render.Expand(path)
+		if !explicit {
+			return FileConfig{}, nil
+		}
+		return FileConfig{}, fmt.Errorf("missing config path")
 	}
+	path = expandHome(path)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !explicit && os.IsNotExist(err) {
@@ -60,7 +61,7 @@ func LoadConfig(path string, explicit bool) (FileConfig, error) {
 		return FileConfig{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if cfg.DB != "" {
-		cfg.DB = render.Expand(cfg.DB)
+		cfg.DB = expandHome(cfg.DB)
 	}
 	return cfg, nil
 }

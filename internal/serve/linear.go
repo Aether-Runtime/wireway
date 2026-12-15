@@ -67,8 +67,9 @@ func (d linearDelivery) comment() event.Event {
 	key := cmp.Or(i.Issue.Identifier, linearIssueKey(d.URL), i.IssueID)
 	author := cmp.Or(i.User.identity(), d.Actor.identity(), i.UserID)
 	fields := event.Data{
-		"issue":   event.Data{"identifier": key, "title": i.Issue.Title},
-		"comment": event.Data{"body": i.Body, "author": author},
+		"identifier": key,
+		"issue":      event.Data{"identifier": key, "title": i.Issue.Title},
+		"comment":    event.Data{"body": i.Body, "author": author},
 	}
 	return event.New("linear.comment.created", "linear:"+key, fields)
 }

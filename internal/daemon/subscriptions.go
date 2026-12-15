@@ -23,9 +23,6 @@ type Subscription struct {
 	Dir     string         `json:"dir"`
 	Args    []string       `json:"command"`
 	Match   map[string]any `json:"match"`
-	PR      int            `json:"pr,omitempty"`
-	Branch  string         `json:"branch,omitempty"`
-	Issue   string         `json:"issue,omitempty"`
 	Until   []string       `json:"until,omitempty"`
 	Once    bool           `json:"once,omitempty"`
 	Secrets []string       `json:"secrets,omitempty"`
@@ -34,32 +31,7 @@ type Subscription struct {
 }
 
 func (s Subscription) matches(e event.Event, id string) bool {
-	if !match.Filters(e, s.Match, id) {
-		return false
-	}
-	m := map[string]any{}
-	if s.PR > 0 {
-		k := "number"
-		if e.Type == "github.check.failed" {
-			k = "pr"
-		}
-		m[k] = s.PR
-	}
-	if s.Branch != "" {
-		k := "branch"
-		if strings.HasPrefix(e.Type, "github.pull_request.") {
-			k = "head.ref"
-		}
-		m[k] = s.Branch
-	}
-	if s.Issue != "" {
-		k := "identifier"
-		if e.Type == "linear.comment.created" {
-			k = "issue.identifier"
-		}
-		m[k] = s.Issue
-	}
-	return match.Filters(e, m, id)
+	return match.Filters(e, s.Match, id)
 }
 
 func (s Subscription) validate() error {
@@ -108,7 +80,7 @@ func subscriptionKey(fields ...any) string {
 }
 
 func (s Subscription) legacyKey() string {
-	return subscriptionKey(s.Thread, s.Type, s.Match, s.PR, s.Branch, s.Issue, s.Args)
+	return subscriptionKey(s.Thread, s.Type, s.Match, s.Args)
 }
 
 func (s *Subscription) setIdentity() {

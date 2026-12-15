@@ -35,6 +35,7 @@ type Daemon struct {
 	stream     string
 	streamKey  string
 	stopStream context.CancelFunc
+	local      LocalSource
 
 	active             map[string]*activeRun
 	checkedForDispatch map[string]bool
@@ -43,7 +44,7 @@ type Daemon struct {
 	directories        run.Directories
 }
 
-func Serve(parent context.Context) error {
+func Serve(parent context.Context, local LocalSource) error {
 	state := check.State()
 	lock, err := lockState(state)
 	if err != nil {
@@ -64,7 +65,7 @@ func Serve(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	daemon := &Daemon{
-		db: db, ctx: ctx,
+		db: db, ctx: ctx, local: local,
 		active:             make(map[string]*activeRun),
 		checkedForDispatch: make(map[string]bool),
 		waitingFor:         make(waitGraph),

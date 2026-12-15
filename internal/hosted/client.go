@@ -110,20 +110,23 @@ func (c Client) CheckAuth(ctx context.Context) error {
 	return err
 }
 
-func (c Client) GitHubWebhook(ctx context.Context) (WebhookConfig, error) {
+func (c Client) WebhookInfo(ctx context.Context, source string) (WebhookConfig, error) {
 	var cfg WebhookConfig
-	status, err := c.do(ctx, http.MethodGet, "/v1/webhooks/github", nil, &cfg)
+	status, err := c.do(ctx, http.MethodGet, "/v1/webhooks/"+source, nil, &cfg)
 	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented {
 		return WebhookConfig{}, ErrUnsupported
 	}
 	return cfg, err
 }
 
-func (c Client) InstallationToken(ctx context.Context, repo string) (string, error) {
+func (c Client) SourceToken(ctx context.Context, source string, params map[string]string) (string, error) {
+	if params == nil {
+		params = map[string]string{}
+	}
 	var response struct{ Token string }
-	err := c.post(ctx, "/v1/token/github", map[string]string{"repo": repo}, &response)
+	err := c.post(ctx, "/v1/token/"+source, params, &response)
 	if err == nil && response.Token == "" {
-		return "", fmt.Errorf("installation token unavailable")
+		return "", fmt.Errorf("source token unavailable")
 	}
 	return response.Token, err
 }

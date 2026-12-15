@@ -30,6 +30,7 @@
       "author": "alex"
     },
     "branch": "feat/retry",
-    "repo": "acme/web"
+    "repo": "acme/web",
+    "pr": 130
   }
 }

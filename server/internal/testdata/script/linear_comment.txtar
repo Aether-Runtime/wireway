@@ -2,7 +2,7 @@ exec python3 $HARNESS case.py
 -- case.py --
 start()
 kind = "linear.comment.created"
-on(kind, "--issue", "LIN-1778", cmd="echo {issue.identifier} {comment.author}")
+on(kind, "--match", "identifier=LIN-1778", cmd="echo {issue.identifier} {comment.author}")
 send_linear(
     dict(
         type="Comment",

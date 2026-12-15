@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
-	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
 func TestGitHubPollerLifecycleAndETag(t *testing.T) {
@@ -479,66 +478,46 @@ exit 1
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	tok, src := ResolveGitHubTokenFor("https://github.corp.com/api/v3")
+	tok, src := ResolveGitHubTokenFor("https://github.corp.com/api/v3", "")
 	if tok != "ghe_token_123" || src != "gh auth token --hostname github.corp.com" {
 		t.Fatalf("got (%q, %q), want GHE token", tok, src)
 	}
-	if login := ResolveGitHubLoginFor("https://github.corp.com/api/v3"); login != "corp-alice" {
+	if login := ResolveGitHubLoginFor("https://github.corp.com/api/v3", ""); login != "corp-alice" {
 		t.Fatalf("got login %q, want corp-alice", login)
 	}
-	tok, src = ResolveGitHubTokenFor("")
+	tok, src = ResolveGitHubTokenFor("", "")
 	if tok != "dotcom_token_456" || src != "gh auth token" {
 		t.Fatalf("got (%q, %q), want dotcom token", tok, src)
 	}
 }
 
 func TestCheckPollCoverage(t *testing.T) {
-	specs := []trigger.Trigger{
-		{
-			Name:  "implement-github",
-			On:    []string{"github.issue.labeled"},
-			Match: map[string]any{"repo": "acme/web", "label": "agent"},
-		},
-		{
-			Name:  "follow-up",
-			On:    []string{"github.check.failed", "github.pull_request.review"},
-			Match: map[string]any{"repo": "acme/web"},
-		},
-	}
-	files := map[string]string{
-		"implement-github": "implement-github.toml",
-		"follow-up":        "implement-github.toml",
-	}
-
 	// Default queries miss unassigned issue label trigger, but cover PRs via `is:pr author:@me`.
-	probs := checkPollCoverage(specs, files, DefaultLocalQueries)
-	if len(probs) != 1 || probs[0].Level != "warning" || !strings.Contains(probs[0].Message, "implement-github watches acme/web label:agent") {
-		t.Fatalf("unexpected warnings for default queries: %+v", probs)
+	if PollQueriesCoverIssue(DefaultLocalQueries, "acme/web", "agent") {
+		t.Fatal("default queries should not cover unassigned issue label")
+	}
+	if !PollQueriesCoverPRs(DefaultLocalQueries, "acme/web") {
+		t.Fatal("default queries should cover PRs")
 	}
 
-	// Only an issue query covers implement-github, but warns about PR trigger.
-	probs = checkPollCoverage(specs, files, []string{"repo:acme/web is:issue label:agent"})
-	if len(probs) != 1 || probs[0].Level != "warning" || !strings.Contains(probs[0].Message, "follow-up watches PRs on acme/web") {
-		t.Fatalf("unexpected warnings for issue-only query: %+v", probs)
+	// Only an issue query covers implement-github, but not PRs.
+	issueOnly := []string{"repo:acme/web is:issue label:agent"}
+	if !PollQueriesCoverIssue(issueOnly, "acme/web", "agent") {
+		t.Fatal("issue query should cover acme/web label:agent")
+	}
+	if PollQueriesCoverPRs(issueOnly, "acme/web") {
+		t.Fatal("issue-only query should not cover PRs")
 	}
 
-	// Both queries -> zero warnings.
-	probs = checkPollCoverage(specs, files, []string{
-		"repo:acme/web is:pr author:@me",
-		"repo:acme/web is:issue label:agent",
-	})
-	if len(probs) != 0 {
-		t.Fatalf("expected zero warnings, got %+v", probs)
+	// Both queries cover both.
+	both := []string{"repo:acme/web is:pr author:@me", "repo:acme/web is:issue label:agent"}
+	if !PollQueriesCoverIssue(both, "acme/web", "agent") || !PollQueriesCoverPRs(both, "acme/web") {
+		t.Fatal("combined queries should cover both issues and PRs")
 	}
 
 	// Quoted label and org scope both work.
-	spaced := []trigger.Trigger{{
-		Name:  "triage",
-		On:    []string{"github.issue.labeled"},
-		Match: map[string]any{"repo": "acme/web", "label": "needs agent"},
-	}}
-	if probs := checkPollCoverage(spaced, files, []string{`org:acme is:issue label:"needs agent"`}); len(probs) != 0 {
-		t.Fatalf("expected quoted org query to cover trigger, got %+v", probs)
+	if !PollQueriesCoverIssue([]string{`org:acme is:issue label:"needs agent"`}, "acme/web", "needs agent") {
+		t.Fatal("quoted org query should cover label with space")
 	}
 }
 

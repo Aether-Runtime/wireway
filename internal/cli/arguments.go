@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/Aether-Runtime/wireway/internal/daemon"
@@ -77,7 +76,7 @@ func abs(s string) string {
 var allowedFlags = map[string][]string{
 	"run":      {"dir", "thread", "detach", "ensure"},
 	"runs":     {"active", "count", "dir", "trigger", "since"},
-	"on":       {"pr", "branch", "issue", "match", "once", "until", "since", "dir", "thread", "secret", "time"},
+	"on":       {"match", "once", "until", "since", "dir", "thread", "secret", "time"},
 	"events":   {"on", "follow"},
 	"triggers": {"event"},
 	"check":    {"static"},
@@ -186,15 +185,7 @@ func (o options) subscription(req daemon.Request, args []string) (daemon.Request
 		Type: args[0], Dir: req.Dir, Thread: req.Thread, Args: req.Args,
 		Until: o.flags["until"], Secrets: o.flags["secret"],
 		Time: o.get("time"), Once: o.has("once"),
-		Branch: o.get("branch"), Issue: o.get("issue"),
 		Match: map[string]any{},
-	}
-	if o.has("pr") {
-		number, err := strconv.Atoi(o.get("pr"))
-		if err != nil || number < 1 {
-			return req, errors.New("invalid --pr")
-		}
-		sub.PR = number
 	}
 	for _, filter := range o.flags["match"] {
 		key, value, found := strings.Cut(filter, "=")

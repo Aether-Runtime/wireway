@@ -64,6 +64,7 @@ func (i item) prFields(base repo) event.Data {
 		"fork": i.Head.Repo.isForkOf(base),
 	}
 	fields["branch"] = i.Head.Ref
+	fields["pr"] = i.Number
 	fields["base"] = i.Base.Ref
 	fields["draft"] = i.Draft
 	return fields

@@ -1,8 +1,8 @@
 exec python3 $HARNESS case.py
 -- case.py --
 start()
-on(review, "--branch", "feat", "--until", merge)
-emit(merge, head={"ref": "other"})
+on(review, "--match", "branch=feat", "--until", merge)
+emit(merge, branch="other", head={"ref": "other"})
 assert subs()
-emit(merge, head={"ref": "feat"})
+emit(merge, branch="feat", head={"ref": "feat"})
 assert not subs()
