@@ -232,7 +232,10 @@ func (o options) serve(args []string) int {
 		extraPath = cfg.Path
 	}
 	ghToken, ghSource := serve.ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, extraPath)
-	linKey, linSource := serve.ResolveLinearAPIKey()
+	linKey, linSource, err := serve.ResolveLinearAPIKeyFor(fileCfg.Linear.APIKeyFile)
+	if err != nil {
+		return o.fail(1, err)
+	}
 	opts := serve.Options{
 		Listen:             pick("listen", "WIREWAY_LISTEN", fileCfg.Listen),
 		PublicURL:          pick("public-url", "WIREWAY_PUBLIC_URL", fileCfg.PublicURL),

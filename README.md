@@ -39,9 +39,10 @@ queries = [
   "repo:you/web is:issue label:agent",
 ]
 
-# Optional: poll Linear in the same daemon (requires LINEAR_API_KEY)
+# Optional: poll Linear in the same daemon (set LINEAR_API_KEY or a chmod 600 api_key_file)
 # [linear]
 # mode = "poll"
+# api_key_file = "~/.config/wireway/linear-key"
 # interval = "30s"
 # [linear.filter]
 # team = { key = { eq = "ENG" } }

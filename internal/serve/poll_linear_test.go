@@ -484,3 +484,60 @@ team = { key = { eq = "ENG" } }
 		t.Fatalf("unexpected multi-poller statuses: %v", statuses)
 	}
 }
+
+func TestLinearAPIKeyFile(t *testing.T) {
+	ctx := context.Background()
+	var gotAuth string
+	fakeLinear := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"organization": map[string]any{"id": "org-1"},
+				"issues":       map[string]any{"nodes": []any{}, "pageInfo": map[string]any{"hasNextPage": false}},
+			},
+		})
+	}))
+	defer fakeLinear.Close()
+
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "linear-key")
+	cfgPath := filepath.Join(dir, "serve.toml")
+	if err := os.WriteFile(cfgPath, []byte(`
+[github]
+mode = "webhook"
+
+[linear]
+api_url = "`+fakeLinear.URL+`"
+api_key_file = "`+keyPath+`"
+interval = "1s"
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("LINEAR_API_KEY", "")
+
+	// Insecure permissions (0644) must be rejected.
+	if err := os.WriteFile(keyPath, []byte("lin_api_from_file\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenLocal(ctx, cfgPath, filepath.Join(dir, "server.db"), ""); err == nil || !strings.Contains(err.Error(), "0600") {
+		t.Fatalf("expected 0600 permission error, got %v", err)
+	}
+
+	// Mode 0600 works without LINEAR_API_KEY env var (survives launchd/systemd).
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := OpenLocal(ctx, cfgPath, filepath.Join(dir, "server.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "lin_api_from_file" {
+		t.Fatalf("expected key from file, got Authorization=%q", gotAuth)
+	}
+}

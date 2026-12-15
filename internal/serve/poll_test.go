@@ -572,14 +572,24 @@ func TestNotificationsRespectQueryRepoScopeAndCheckSuites(t *testing.T) {
 		case "/repos/acme/web/commits/deadbeef/status":
 			json.NewEncoder(w).Encode(map[string]any{"statuses": []any{}})
 		case "/repos/acme/web/commits/deadbeef/check-suites":
+			// Two check suites for the same commit & app (e.g. push + pull_request) must coalesce to 1 event.
 			json.NewEncoder(w).Encode(map[string]any{
-				"check_suites": []map[string]any{{
-					"id":                      777,
-					"status":                  "completed",
-					"conclusion":              "startup_failure",
-					"latest_check_runs_count": 0,
-					"app":                     map[string]any{"name": "GitHub Actions", "slug": "github-actions"},
-				}},
+				"check_suites": []map[string]any{
+					{
+						"id":                      777,
+						"status":                  "completed",
+						"conclusion":              "startup_failure",
+						"latest_check_runs_count": 0,
+						"app":                     map[string]any{"name": "GitHub Actions", "slug": "github-actions"},
+					},
+					{
+						"id":                      778,
+						"status":                  "completed",
+						"conclusion":              "startup_failure",
+						"latest_check_runs_count": 0,
+						"app":                     map[string]any{"name": "GitHub Actions", "slug": "github-actions"},
+					},
+				},
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -614,16 +624,16 @@ func TestNotificationsRespectQueryRepoScopeAndCheckSuites(t *testing.T) {
 		t.Fatal("poller fetched notification PR from out-of-scope repo other/monorepo")
 	}
 	msgs, _ := srv.db.Read(ctx, 0)
-	var sawCheckFailed bool
+	checkFailedCount := 0
 	for _, m := range msgs {
 		var ev event.Event
 		_ = event.DecodeJSON(m.Event, &ev)
 		if ev.Type == "github.check.failed" && ev.Data["branch"] == "ww-12" && ev.Data["name"] == "GitHub Actions" {
-			sawCheckFailed = true
+			checkFailedCount++
 		}
 	}
-	if !sawCheckFailed {
-		t.Fatalf("expected github.check.failed from check-suite startup_failure, got %d messages", len(msgs))
+	if checkFailedCount != 1 {
+		t.Fatalf("expected exactly 1 coalesced github.check.failed from duplicate check-suites, got %d (total msgs=%d)", checkFailedCount, len(msgs))
 	}
 }
 

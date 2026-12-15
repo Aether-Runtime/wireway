@@ -88,10 +88,36 @@ func ResolveGitHubTokenFor(apiURL, extraPath string) (string, string) {
 
 // ResolveLinearAPIKey reads the Linear API key from LINEAR_API_KEY.
 func ResolveLinearAPIKey() (string, string) {
+	key, src, _ := ResolveLinearAPIKeyFor("")
+	return key, src
+}
+
+// ResolveLinearAPIKeyFor reads the Linear API key from LINEAR_API_KEY, falling
+// back to keyFile (which must be a regular file with mode 0600).
+func ResolveLinearAPIKeyFor(keyFile string) (string, string, error) {
 	if key := strings.TrimSpace(os.Getenv("LINEAR_API_KEY")); key != "" {
-		return key, "LINEAR_API_KEY"
+		return key, "LINEAR_API_KEY", nil
 	}
-	return "", ""
+	if keyFile == "" {
+		return "", "", nil
+	}
+	path := expandHome(keyFile)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", "", fmt.Errorf("linear api_key_file %s: %w", keyFile, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return "", "", fmt.Errorf("linear api_key_file %s must be a regular file with mode 0600", keyFile)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", fmt.Errorf("linear api_key_file %s: %w", keyFile, err)
+	}
+	key := strings.TrimSpace(string(data))
+	if key == "" {
+		return "", "", fmt.Errorf("linear api_key_file %s is empty", keyFile)
+	}
+	return key, keyFile, nil
 }
 
 // OpenLocal opens the event server in-process (no TCP listener) using the
@@ -127,7 +153,10 @@ func OpenLocal(ctx context.Context, configPath, defaultDBPath, extraPath string)
 	}
 	var linKey, linSource string
 	if fileCfg.Linear.Mode != "webhook" {
-		linKey, linSource = ResolveLinearAPIKey()
+		linKey, linSource, err = ResolveLinearAPIKeyFor(fileCfg.Linear.APIKeyFile)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	ghPoll := fileCfg.GitHub.Mode == "poll" ||
@@ -136,7 +165,7 @@ func OpenLocal(ctx context.Context, configPath, defaultDBPath, extraPath string)
 		(fileCfg.Linear.Mode == "" && (linKey != "" || len(fileCfg.Linear.Filter) > 0))
 
 	if !ghPoll && !linPoll {
-		return nil, fmt.Errorf("local poll mode requires GITHUB_TOKEN / `gh auth login`, or LINEAR_API_KEY")
+		return nil, fmt.Errorf("local poll mode requires GITHUB_TOKEN / `gh auth login`, or LINEAR_API_KEY / linear.api_key_file")
 	}
 
 	ghMode := "webhook"

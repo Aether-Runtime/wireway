@@ -771,7 +771,7 @@ func (p *githubPoller) seedPRSubresources(ctx context.Context, snap *prSnapshot)
 		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/commits/%s/check-runs?per_page=100", snap.Repo, snap.HeadSHA), &runs); err == nil {
 			for _, r := range runs.CheckRuns {
 				if isFailedCheckConclusion(r.Conclusion) {
-					snap.SeenChecks["run:"+strconv.FormatInt(r.ID, 10)] = true
+					snap.SeenChecks[checkFailureKey(snap.HeadSHA, r.Name, "run", r.ID)] = true
 				}
 			}
 		}
@@ -779,7 +779,7 @@ func (p *githubPoller) seedPRSubresources(ctx context.Context, snap *prSnapshot)
 		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/commits/%s/status", snap.Repo, snap.HeadSHA), &st); err == nil {
 			for _, s := range st.Statuses {
 				if s.State == "failure" || s.State == "error" {
-					snap.SeenChecks["status:"+strconv.FormatInt(s.ID, 10)] = true
+					snap.SeenChecks[checkFailureKey(snap.HeadSHA, s.Context, "status", s.ID)] = true
 				}
 			}
 		}
@@ -787,7 +787,11 @@ func (p *githubPoller) seedPRSubresources(ctx context.Context, snap *prSnapshot)
 		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/commits/%s/check-suites?per_page=100", snap.Repo, snap.HeadSHA), &suites); err == nil {
 			for _, s := range suites.CheckSuites {
 				if s.LatestCheckRunsCount == 0 && isFailedCheckConclusion(s.Conclusion) {
-					snap.SeenChecks["suite:"+strconv.FormatInt(s.ID, 10)] = true
+					name := s.App.Name
+					if name == "" {
+						name = s.App.Slug
+					}
+					snap.SeenChecks[checkFailureKey(snap.HeadSHA, name, "suite", s.ID)] = true
 				}
 			}
 		}
@@ -983,6 +987,13 @@ func (p *githubPoller) pollPRComments(ctx context.Context, snap *prSnapshot, get
 	return nil
 }
 
+func checkFailureKey(sha, name, fallbackKind string, fallbackID int64) string {
+	if name != "" {
+		return "check:" + sha + ":" + name
+	}
+	return fallbackKind + ":" + strconv.FormatInt(fallbackID, 10)
+}
+
 func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error {
 	subject := "github:" + snap.Repo + "@" + snap.HeadSHA
 
@@ -995,7 +1006,7 @@ func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error
 			if r.Status != "completed" || !isFailedCheckConclusion(r.Conclusion) {
 				continue
 			}
-			checkKey := "run:" + strconv.FormatInt(r.ID, 10)
+			checkKey := checkFailureKey(snap.HeadSHA, r.Name, "run", r.ID)
 			if snap.SeenChecks[checkKey] {
 				continue
 			}
@@ -1010,7 +1021,7 @@ func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error
 				actor += "[bot]"
 			}
 			ev := event.New("github.check.failed", subject, fields)
-			id := fmt.Sprintf("poll:checkrun:%s#%d:%s:%d", snap.Repo, snap.Number, snap.HeadSHA, r.ID)
+			id := fmt.Sprintf("poll:check:%s#%d:%s", snap.Repo, snap.Number, checkKey)
 			if err := p.emit(ctx, snap.Repo, id, ev, actor); err != nil {
 				return err
 			}
@@ -1027,7 +1038,7 @@ func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error
 			if s.State != "failure" && s.State != "error" {
 				continue
 			}
-			checkKey := "status:" + strconv.FormatInt(s.ID, 10)
+			checkKey := checkFailureKey(snap.HeadSHA, s.Context, "status", s.ID)
 			if snap.SeenChecks[checkKey] {
 				continue
 			}
@@ -1038,7 +1049,7 @@ func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error
 				"pr":     snap.Number,
 			}
 			ev := event.New("github.check.failed", subject, fields)
-			id := fmt.Sprintf("poll:status:%s#%d:%s:%d", snap.Repo, snap.Number, snap.HeadSHA, s.ID)
+			id := fmt.Sprintf("poll:check:%s#%d:%s", snap.Repo, snap.Number, checkKey)
 			if err := p.emit(ctx, snap.Repo, id, ev, s.Creator.Login); err != nil {
 				return err
 			}
@@ -1053,13 +1064,13 @@ func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error
 			if s.Status != "completed" || s.LatestCheckRunsCount > 0 || !isFailedCheckConclusion(s.Conclusion) {
 				continue
 			}
-			checkKey := "suite:" + strconv.FormatInt(s.ID, 10)
-			if snap.SeenChecks[checkKey] {
-				continue
-			}
 			name := s.App.Name
 			if name == "" {
 				name = s.App.Slug
+			}
+			checkKey := checkFailureKey(snap.HeadSHA, name, "suite", s.ID)
+			if snap.SeenChecks[checkKey] {
+				continue
 			}
 			fields := event.Data{
 				"name":   name,
@@ -1072,7 +1083,7 @@ func (p *githubPoller) pollPRChecks(ctx context.Context, snap *prSnapshot) error
 				actor += "[bot]"
 			}
 			ev := event.New("github.check.failed", subject, fields)
-			id := fmt.Sprintf("poll:checksuite:%s#%d:%s:%d", snap.Repo, snap.Number, snap.HeadSHA, s.ID)
+			id := fmt.Sprintf("poll:check:%s#%d:%s", snap.Repo, snap.Number, checkKey)
 			if err := p.emit(ctx, snap.Repo, id, ev, actor); err != nil {
 				return err
 			}

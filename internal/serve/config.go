@@ -23,12 +23,13 @@ type GitHubConfig struct {
 }
 
 type LinearConfig struct {
-	Mode     string         `toml:"mode"`
-	APIURL   string         `toml:"api_url"`
-	Interval string         `toml:"interval"`
-	AppID    string         `toml:"app_id"`
-	Events   []string       `toml:"events"`
-	Filter   map[string]any `toml:"filter"`
+	Mode       string         `toml:"mode"`
+	APIURL     string         `toml:"api_url"`
+	APIKeyFile string         `toml:"api_key_file"`
+	Interval   string         `toml:"interval"`
+	AppID      string         `toml:"app_id"`
+	Events     []string       `toml:"events"`
+	Filter     map[string]any `toml:"filter"`
 }
 
 type FileConfig struct {
@@ -70,6 +71,9 @@ func LoadConfig(path string, explicit bool) (FileConfig, error) {
 	if cfg.DB != "" {
 		cfg.DB = expandHome(cfg.DB)
 	}
+	if cfg.Linear.APIKeyFile != "" {
+		cfg.Linear.APIKeyFile = expandHome(cfg.Linear.APIKeyFile)
+	}
 	return cfg, nil
 }
 
@@ -108,7 +112,7 @@ func validateLinearConfig(mode string, events []string, interval time.Duration, 
 	}
 	if mode == "poll" {
 		if !hasKey {
-			return fmt.Errorf("linear poll mode requires LINEAR_API_KEY")
+			return fmt.Errorf("linear poll mode requires LINEAR_API_KEY or linear.api_key_file")
 		}
 		if interval <= 0 {
 			return fmt.Errorf("invalid linear poll interval")
