@@ -12,4 +12,4 @@ s = subs()[0]
 assert s["time"] == "10m" and s["secrets"] == ["API_KEY"]
 emit(ci)
 j = finished(2)[1]
-assert output(j) == "required\n" and j["spec"]["Limits"]["Time"] == "10m"
+assert output(j) == "required\n" and j["spec"]["limits"]["time"] == "10m"

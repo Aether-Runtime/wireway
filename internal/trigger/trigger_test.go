@@ -187,3 +187,37 @@ run = "rm -rf {dir}"
 		t.Fatalf("explicit limits should override defaults: %+v", clean.Limits)
 	}
 }
+
+func TestMatchKeyValidationAndMultiErrorReporting(t *testing.T) {
+	// Misspelled match key is caught.
+	doc := `
+extra = 1
+on = "github.issue.labeled"
+match = { lable = "agent" }
+run = "echo {nmber}"
+`
+	_, issues := ParseAll("bad.toml", []byte(doc))
+	if len(issues) < 3 {
+		t.Fatalf("expected all 3 errors reported in one pass (unknown key, unknown match field, unknown placeholder), got %d: %v", len(issues), issues)
+	}
+
+	// Wildcard event accepts fields present on at least one matched event type.
+	wild := `
+on = "github.*"
+match = { label = "agent", "actor.name" = { is = "me" } }
+run = "true"
+`
+	if _, issues := ParseAll("wild.toml", []byte(wild)); len(issues) > 0 {
+		t.Fatalf("unexpected errors for wildcard match: %v", issues)
+	}
+
+	// Webhook dynamic body.* and headers.* match keys remain valid.
+	hook := `
+on = "webhook.deploy"
+match = { "body.stage" = "prod", "headers.x-env" = "us" }
+run = "true"
+`
+	if _, issues := ParseAll("hook.toml", []byte(hook)); len(issues) > 0 {
+		t.Fatalf("unexpected errors for webhook match: %v", issues)
+	}
+}

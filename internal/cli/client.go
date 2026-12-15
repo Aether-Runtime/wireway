@@ -69,7 +69,7 @@ func sendDaemon(req daemon.Request, timeout time.Duration) (daemon.Frame, error)
 func (o options) call(req daemon.Request) int {
 	conn, err := dialDaemon()
 	if err != nil {
-		return o.fail(75, "daemon unavailable: "+err.Error())
+		return o.fail(75, "daemon unavailable: "+err.Error()+" (run wireway daemon install or wireway daemon)")
 	}
 	defer conn.Close()
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
@@ -172,6 +172,14 @@ func printHistory(value json.RawMessage, count bool) {
 	var jobs []run.Job
 	json.Unmarshal(value, &jobs)
 	for _, job := range jobs {
-		fmt.Printf("%s  %-8s  %s  %s  %s  %s\n", job.ID, job.Status, job.Thread, job.Trigger, job.Dir, job.Reason)
+		reason := job.Reason
+		if job.Detail != "" {
+			if reason != "" {
+				reason += " (" + job.Detail + ")"
+			} else {
+				reason = job.Detail
+			}
+		}
+		fmt.Printf("%s  %-8s  %s  %s  %s  %s\n", job.ID, job.Status, job.Thread, job.Trigger, job.Dir, reason)
 	}
 }

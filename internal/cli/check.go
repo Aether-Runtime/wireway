@@ -101,7 +101,7 @@ func hostCheck() (config.Config, map[string]string, []trigger.Problem) {
 	for _, message := range check.Host(cfg) {
 		report(path, "error", message)
 	}
-	if cfg.Path != os.Getenv("PATH") {
+	if cfg.Path != "" && cfg.Path != os.Getenv("PATH") {
 		report(path, "warning", "path differs from terminal PATH")
 	}
 	secrets, err := config.Secrets()
@@ -120,15 +120,18 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 		installed, err := checkDaemon(len(paths) == 0)
 		switch {
 		case offline(err):
-			problems = append(problems, trigger.Problem{File: config.ConfigDir() + "/config.toml", Line: 1, Level: "warning", Message: "daemon is not running"})
+			problems = append(problems, trigger.Problem{File: config.ConfigDir() + "/config.toml", Line: 1, Level: "warning", Message: "daemon is not running (run wireway daemon install or wireway daemon)"})
 		case err != nil:
 			return append(problems, trigger.Problem{File: config.Socket(), Line: 1, Level: "error", Message: err.Error()})
 		case installed != nil:
 			problems = append(problems, installed...)
+			problems = append(problems, daemonStreamProblems()...)
 			if cfg.Server == "local" {
 				problems = append(problems, localPollProblems(paths)...)
 			}
 			return problems
+		default:
+			problems = append(problems, daemonStreamProblems()...)
 		}
 	}
 	seen := map[string]string{}
@@ -157,6 +160,28 @@ func checkFiles(paths []string, static bool) []trigger.Problem {
 		problems = append(problems, checkLocalPollCoverage(allSpecs, seen)...)
 	}
 	return problems
+}
+
+func daemonStreamProblems() []trigger.Problem {
+	ack, err := sendDaemon(daemon.Request{Op: "status"}, 5*time.Second)
+	if err != nil || ack.Value == nil {
+		return nil
+	}
+	var st struct {
+		Stream string `json:"stream"`
+	}
+	if err := json.Unmarshal(ack.Value, &st); err != nil {
+		return nil
+	}
+	if strings.HasPrefix(st.Stream, "error:") || strings.HasPrefix(st.Stream, "poll error:") {
+		return []trigger.Problem{{
+			File:    config.ConfigDir() + "/config.toml",
+			Line:    1,
+			Level:   "warning",
+			Message: "event stream unhealthy: " + st.Stream,
+		}}
+	}
+	return nil
 }
 
 func localPollProblems(paths []string) []trigger.Problem {

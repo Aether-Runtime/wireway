@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -114,9 +115,13 @@ func (d *Daemon) connect(ctx context.Context, server, token, key string) {
 
 func (d *Daemon) setStreamStatus(ctx context.Context, status string) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	prev := d.stream
 	if ctx.Err() == nil {
 		d.stream = status
+	}
+	d.mu.Unlock()
+	if ctx.Err() == nil && status != prev {
+		fmt.Fprintf(os.Stderr, "wireway: stream %s\n", status)
 	}
 }
 

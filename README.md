@@ -12,12 +12,14 @@ brew install Aether-Runtime/tap/wireway
 
 (The Homebrew formula also installs the `ww` symlink.)
 
-Configure local polling and your worktree root in `~/.config/wireway/config.toml`, then install and start the background service (`launchd` on macOS, `systemd` on Linux — which also records your `PATH`):
+### 1. Enable local polling and start the daemon
+
+Save `~/.config/wireway/config.toml` and install the background service (`launchd` on macOS, `systemd` on Linux — which also records your `PATH`):
 
 ```toml
 # ~/.config/wireway/config.toml
 server = "local"
-roots = ["~/wt"]
+roots = ["~/wireway", "~/wt"]
 
 [identities]
 github = "you"
@@ -27,7 +29,7 @@ github = "you"
 wireway daemon install
 ```
 
-Add a repo-scoped query to `~/.config/wireway/serve.toml` (see [examples/serve.toml](examples/serve.toml); Linear polling works the same way with `LINEAR_API_KEY` and a `[linear]` block using Linear's native GraphQL `IssueFilter`):
+Add a repo-scoped query to `~/.config/wireway/serve.toml` (see [examples/serve.toml](examples/serve.toml); Linear polling works the same way with `LINEAR_API_KEY` or a `chmod 600` `api_key_file` and a `[linear]` block using Linear's native GraphQL `IssueFilter`):
 
 ```toml
 # ~/.config/wireway/serve.toml
@@ -49,7 +51,39 @@ queries = [
 # labels = { name = { eq = "agent" } }
 ```
 
-Copy the bundled helper scripts and prompts into `~/.config/wireway/` (wireway adds `~/.config/wireway/bin` to `PATH` automatically; Homebrew installs `examples/` under `$(brew --prefix wireway)/share/wireway/examples`):
+### 2. Add your first trigger: resumable PR review bot (zero scripts)
+
+No helper scripts or worktrees needed. Save `~/.config/wireway/triggers/review.toml` and open a PR:
+
+```toml
+# ~/.config/wireway/triggers/review.toml
+[defaults]
+match = { repo = "you/web", draft = false, "head.fork" = false }
+thread = "{repo}:review-{number}"
+
+[[trigger]]
+name = "review"
+on = ["github.pull_request.opened", "github.pull_request.ready"]
+run = 'claude -p --session-id {thread} "Review PR #{number} in {repo} with gh pr diff and post inline findings with gh api."'
+
+[[trigger]]
+name = "re-review"
+on = "github.pull_request.updated"
+run = 'claude -p --resume {thread} "New push to PR #{number}. Re-check with gh pr diff if prior findings were fixed and post a follow-up review."'
+```
+
+Verify everything is wired up (including that your poll queries cover your triggers):
+
+```sh
+wireway check
+wireway status
+```
+
+Existing open issues and PRs are baselined on the first poll without firing, and deterministic delivery IDs prevent duplicate runs across restarts and laptop sleep. (See [examples/triggers/review-prs.toml](examples/triggers/review-prs.toml) if you also want an isolated git worktree to run tests locally.)
+
+### 3. Full coding lifecycle: issue → PR → CI/review fixes → cleanup
+
+For a stateful coding agent that works in its own git worktree, copy the bundled helper scripts and prompts into `~/.config/wireway/` (wireway adds `~/.config/wireway/bin` to `PATH` automatically; Homebrew installs `examples/` under `$(brew --prefix wireway)/share/wireway/examples`):
 
 ```sh
 ex="$(brew --prefix wireway)/share/wireway/examples"
@@ -57,7 +91,7 @@ cp -R "$ex/bin" "$ex/prompts" ~/.config/wireway/
 mkdir -p ~/wt/web
 ```
 
-Then save `~/.config/wireway/triggers/implement-github.toml`:
+Save `~/.config/wireway/triggers/implement-github.toml`:
 
 ```toml
 # ~/.config/wireway/triggers/implement-github.toml
@@ -93,43 +127,11 @@ thread = "{repo}:{branch}"
 run = "remove-worktree-if-safe {dir} {head.sha}"
 ```
 
-Verify everything is wired up (including that your poll queries cover your triggers), then label an issue `agent`:
-
-```sh
-wireway check
-wireway status
-```
-
 1. **Label an issue `agent`** → `implement-github` creates worktree `~/wt/web/ww-{number}`, starts a thread keyed by `{repo}:ww-{number}`, implements the change, and opens a PR on branch `ww-{number}`.
 2. **CI fails or a review lands** → `follow-up` resumes the same thread in `~/wt/web/{branch}` and pushes a fix.
 3. **PR merges or closes** → `cleanup` waits behind any active turn on the same thread, verifies `HEAD` matches `{head.sha}`, and moves the worktree to `~/.local/share/wireway/trash`.
 
-Existing open issues and PRs are baselined on the first poll without firing, and deterministic delivery IDs prevent duplicate runs across restarts and laptop sleep.
-
-> **Unattended agent permissions:** `claude -p` blocks file edits and shell commands unless permitted in your project's `.claude/settings.json` or via CLI flags passed to `claude-thread` (e.g. `--allowedTools`, or `--dangerously-skip-permissions` in an isolated environment). See [examples/README.md](examples/README.md).
-
-### Simpler example: resumable PR review bot (zero scripts)
-
-Triggers don't need helper scripts or worktrees when plain CLIs are enough. A resumable PR reviewer that checks follow-up pushes in the same Claude conversation is one file:
-
-```toml
-# ~/.config/wireway/triggers/review.toml
-[defaults]
-match = { repo = "you/web", draft = false, "head.fork" = false }
-thread = "{repo}:review-{number}"
-
-[[trigger]]
-name = "review"
-on = ["github.pull_request.opened", "github.pull_request.ready"]
-run = 'claude -p --session-id {thread} "Review PR #{number} in {repo} with gh pr diff and post inline findings with gh api."'
-
-[[trigger]]
-name = "re-review"
-on = "github.pull_request.updated"
-run = 'claude -p --resume {thread} "New push to PR #{number}. Re-check with gh pr diff if prior findings were fixed and post a follow-up review."'
-```
-
-(See [examples/triggers/review-prs.toml](examples/triggers/review-prs.toml) if you also want an isolated git worktree to run tests locally.)
+> **Unattended agent permissions:** `claude -p` blocks file edits and shell commands unless permitted in your project's `.claude/settings.json` or via CLI flags (e.g. `--allowedTools`, or `--dangerously-skip-permissions` in an isolated environment). See [examples/README.md](examples/README.md).
 
 ## Trust model
 
@@ -204,11 +206,11 @@ wireway check --static examples/triggers/
 
 ## Run offline & schedules
 
-Local runs, schedules, subscriptions, and run-completion events work offline with no server:
+Local runs, schedules, subscriptions, and run-completion events work offline with no server (`--dir` must be inside a configured `roots` directory, default `~/wireway`):
 
 ```sh
-wireway run --thread ticket-7 -- sh -c 'echo "$WIREWAY_THREAD $WIREWAY_THREAD_TURN"'
-wireway run --thread ticket-7 -- sh -c 'echo "$WIREWAY_THREAD $WIREWAY_THREAD_TURN"'
+wireway run --dir ~/wireway --thread ticket-7 -- sh -c 'echo "$WIREWAY_THREAD $WIREWAY_THREAD_TURN"'
+wireway run --dir ~/wireway --thread ticket-7 -- sh -c 'echo "$WIREWAY_THREAD $WIREWAY_THREAD_TURN"'
 wireway runs
 wireway events --on wireway.run.finished
 ```

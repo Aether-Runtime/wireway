@@ -23,9 +23,9 @@ func Secret(s string) bool { return config.ValidSecret(s) }
 
 type Requirement = map[string]string
 type Schedule struct {
-	Cron string    `toml:"cron"`
-	TZ   string    `toml:"tz"`
-	At   time.Time `toml:"at"`
+	Cron string    `toml:"cron" json:"cron,omitempty"`
+	TZ   string    `toml:"tz" json:"tz,omitempty"`
+	At   time.Time `toml:"at" json:"at,omitzero"`
 }
 
 func (s Schedule) CronSpec() (cron.Schedule, error) {
@@ -43,21 +43,21 @@ func (s Schedule) CronSpec() (cron.Schedule, error) {
 }
 
 type Limits struct {
-	Time string `toml:"time"`
+	Time string `toml:"time" json:"time,omitempty"`
 }
 
 type Trigger struct {
-	Name string   `toml:"-"`
-	On   []string `toml:"-"`
+	Name string   `toml:"-" json:"name,omitempty"`
+	On   []string `toml:"-" json:"on,omitempty"`
 
-	Match    map[string]any `toml:"match"`
-	Dir      string         `toml:"dir"`
-	Run      string         `toml:"run"`
-	Ensure   string         `toml:"ensure"`
-	Requires []Requirement  `toml:"requires"`
-	Thread   string         `toml:"thread"`
-	Schedule *Schedule      `toml:"schedule"`
-	Limits   Limits         `toml:"limits"`
+	Match    map[string]any `toml:"match" json:"match,omitempty"`
+	Dir      string         `toml:"dir" json:"dir,omitempty"`
+	Run      string         `toml:"run" json:"run,omitempty"`
+	Ensure   string         `toml:"ensure" json:"ensure,omitempty"`
+	Requires []Requirement  `toml:"requires" json:"requires,omitempty"`
+	Thread   string         `toml:"thread" json:"thread,omitempty"`
+	Schedule *Schedule      `toml:"schedule" json:"schedule,omitempty"`
+	Limits   Limits         `toml:"limits" json:"limits,omitzero"`
 }
 
 type Problem struct {
@@ -110,22 +110,37 @@ func ParseAll(path string, data []byte) ([]Trigger, []Problem) {
 	return parseSingle(path, data, fields)
 }
 
+func decodeStrict(path string, data []byte, dest any) (strictProblems []Problem, fatal []Problem) {
+	decoder := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
+	if err := decoder.Decode(dest); err != nil {
+		var unknown *toml.StrictMissingError
+		if !errors.As(err, &unknown) {
+			return nil, decodeProblems(path, err)
+		}
+		strictProblems = decodeProblems(path, err)
+		if err := toml.Unmarshal(data, dest); err != nil {
+			return strictProblems, decodeProblems(path, err)
+		}
+	}
+	return strictProblems, nil
+}
+
 func parseSingle(path string, data []byte, fields map[string]any) ([]Trigger, []Problem) {
 	spec := Trigger{Name: triggerName(path)}
 	var document struct {
 		Trigger
 		Patterns any `toml:"on"`
 	}
-	decoder := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
-	if err := decoder.Decode(&document); err != nil {
-		return []Trigger{spec}, decodeProblems(path, err)
+	strictProblems, fatal := decodeStrict(path, data, &document)
+	if len(fatal) > 0 {
+		return []Trigger{spec}, fatal
 	}
 	spec = document.Trigger
 	spec.Name = triggerName(path)
 	spec.On = eventPatterns(document.Patterns)
-	v := validator{path: path, lines: strings.Split(string(data), "\n")}
+	v := validator{path: path, lines: strings.Split(string(data), "\n"), skipUnknownKeys: len(strictProblems) > 0}
 	v.validate(spec, fields)
-	return []Trigger{spec}, v.problems
+	return []Trigger{spec}, append(strictProblems, v.problems...)
 }
 
 type triggerDefaults struct {
@@ -203,19 +218,19 @@ func parseMulti(path string, data []byte, fields map[string]any) ([]Trigger, []P
 			Patterns any `toml:"on"`
 		} `toml:"trigger"`
 	}
-	decoder := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
-	if err := decoder.Decode(&document); err != nil {
-		return []Trigger{{Name: triggerName(path)}}, decodeProblems(path, err)
+	strictProblems, fatal := decodeStrict(path, data, &document)
+	if len(fatal) > 0 {
+		return []Trigger{{Name: triggerName(path)}}, fatal
 	}
 	if len(document.Triggers) == 0 {
-		return []Trigger{{Name: triggerName(path)}}, []Problem{{path, 1, "error", "empty trigger list"}}
+		return []Trigger{{Name: triggerName(path)}}, append(strictProblems, Problem{path, 1, "error", "empty trigger list"})
 	}
 	lines := strings.Split(string(data), "\n")
 	blockStarts := triggerBlockStarts(lines)
 	rawItems, _ := fields["trigger"].([]any)
 	defaultFields, _ := fields["defaults"].(map[string]any)
 	var specs []Trigger
-	var problems []Problem
+	problems := append([]Problem(nil), strictProblems...)
 	if document.Defaults != nil {
 		dv := validator{path: path, lines: lines}
 		for _, k := range []string{"dir", "ensure", "thread"} {
@@ -239,7 +254,7 @@ func parseMulti(path string, data []byte, fields map[string]any) ([]Trigger, []P
 		if i < len(blockStarts) {
 			startLine = blockStarts[i]
 		}
-		v := validator{path: path, lines: lines, startLine: startLine, multi: true}
+		v := validator{path: path, lines: lines, startLine: startLine, multi: true, skipUnknownKeys: len(strictProblems) > 0}
 		v.validate(spec, mergedFields)
 		if spec.Name != "" {
 			if seen[spec.Name] {

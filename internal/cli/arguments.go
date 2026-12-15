@@ -73,6 +73,13 @@ func abs(s string) string {
 	return p
 }
 
+var knownCommands = []string{
+	"check", "add", "triggers", "run", "runs", "on", "subs", "status",
+	"events", "daemon", "serve", "login", "connect", "hook", "token",
+}
+
+func knownCommand(name string) bool { return slices.Contains(knownCommands, name) }
+
 var allowedFlags = map[string][]string{
 	"run":      {"dir", "thread", "detach", "ensure"},
 	"runs":     {"active", "count", "dir", "trigger", "since"},

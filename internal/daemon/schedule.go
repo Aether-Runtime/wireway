@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
@@ -42,6 +43,7 @@ func (d *Daemon) schedule(name string, s trigger.Schedule, now time.Time) {
 		data["cron"] = s.Cron
 	}
 	d.db.Set(key, now.Format(time.RFC3339Nano))
+	fmt.Fprintf(os.Stderr, "wireway: schedule fired %s\n", name)
 	fired := event.New("schedule.fired", "schedule:"+name, data)
 	d.ingest(store.JSON(fired), false)
 }

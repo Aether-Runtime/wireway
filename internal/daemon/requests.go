@@ -116,7 +116,7 @@ func (d *Daemon) preview(req Request) Frame {
 func (d *Daemon) previewJob(job run.Job) Frame {
 	dir, _, err := render.Resolve(job.Dir, d.cfg.Roots)
 	if err != nil {
-		return problem(78, err.Error())
+		return problem(78, "bad_dir: "+badDirDetail(job.Dir, d.cfg.Roots))
 	}
 	job.Dir = dir
 	plan, err := job.Plan()
@@ -160,7 +160,7 @@ func (d *Daemon) register(req Request) Frame {
 	var err error
 	d.db.Atomic(func() { id, err = d.subscribe(req.Sub, req.Parent, req.Since) })
 	if err == render.ErrBadDir {
-		return problem(78, err.Error())
+		return problem(78, "bad_dir: "+badDirDetail(req.Sub.Dir, d.cfg.Roots))
 	}
 	if err != nil {
 		return problem(64, err.Error())
@@ -187,9 +187,10 @@ func (d *Daemon) listRuns(req Request) Frame {
 		return problem(64, "invalid --since")
 	}
 	if req.Dir != "" {
+		rawDir := req.Dir
 		req.Dir, err = render.Canonical(req.Dir)
 		if err != nil {
-			return problem(78, "bad_dir")
+			return problem(78, "bad_dir: invalid directory "+rawDir)
 		}
 	}
 	jobs := d.db.History(store.RunFilter{

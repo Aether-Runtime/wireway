@@ -11,13 +11,14 @@ import (
 )
 
 type validator struct {
-	path      string
-	lines     []string
-	startLine int
-	multi     bool
-	kinds     []string
-	clock     *Schedule
-	problems  []Problem
+	path            string
+	lines           []string
+	startLine       int
+	multi           bool
+	skipUnknownKeys bool
+	kinds           []string
+	clock           *Schedule
+	problems        []Problem
 }
 
 func (v *validator) report(key, message string) {
@@ -55,6 +56,9 @@ func (v *validator) validate(spec Trigger, fields map[string]any) {
 		if err := match.Validate(condition); err != nil {
 			v.report("match", key+": "+err.Error())
 		}
+		if len(v.kinds) > 0 && !isNegated(condition) && !v.anyKindHasField(key) {
+			v.report("match", "unknown match field "+key)
+		}
 	}
 	v.placeholders("thread", spec.Thread)
 	v.placeholders("dir", spec.Dir)
@@ -74,11 +78,13 @@ func (v *validator) keys(fields map[string]any) {
 			}
 		case "on", "match", "schedule", "limits", "run", "requires":
 		case "name":
-			if !v.multi {
+			if !v.multi && !v.skipUnknownKeys {
 				v.report(key, "unknown key "+key)
 			}
 		default:
-			v.report(key, "unknown key "+key)
+			if !v.skipUnknownKeys {
+				v.report(key, "unknown key "+key)
+			}
 		}
 	}
 }
@@ -163,6 +169,24 @@ func (v *validator) placeholders(key, src string) {
 			}
 		}
 	}
+}
+
+func isNegated(condition any) bool {
+	m, ok := condition.(map[string]any)
+	if !ok {
+		return false
+	}
+	_, hasNot := m["not"]
+	return hasNot
+}
+
+func (v *validator) anyKindHasField(name string) bool {
+	for _, kind := range v.kinds {
+		if v.hasField(kind, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *validator) hasField(kind, name string) bool {

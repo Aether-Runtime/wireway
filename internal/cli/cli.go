@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -57,18 +58,23 @@ func Main(argv []string) int {
 	if err != nil {
 		return opt.fail(64, err)
 	}
-	if len(opt.words) == 0 {
+	if len(opt.words) == 0 || slices.Contains(opt.words, "--help") || slices.Contains(opt.words, "-h") {
 		return opt.show(usage)
 	}
 	name, args := opt.words[0], opt.words[1:]
+	switch name {
+	case "help":
+		return opt.show(usage)
+	case "version", "-v", "--version":
+		return opt.show(versionString())
+	}
+	if !knownCommand(name) {
+		return opt.fail(64, fmt.Sprintf("unknown command %q\n\n%s", name, usage))
+	}
 	if err := opt.validateFlags(name); err != nil {
 		return opt.fail(64, err)
 	}
 	switch name {
-	case "help", "-h", "--help":
-		return opt.show(usage)
-	case "version", "-v", "--version":
-		return opt.show(versionString())
 	case "daemon":
 		return opt.daemon(args)
 	case "serve":

@@ -51,12 +51,19 @@ func Canceled() Result {
 	return Result{Status: "failed", Code: 143, Reason: "exit_nonzero", Detail: "canceled"}
 }
 
+func (e *execution) badDir() Result {
+	return RefuseDetail("bad_dir", e.job.Dir+" is outside configured roots ("+strings.Join(e.config.Roots, ", ")+")")
+}
+
 func (e *execution) run(dirs *Directories) Result {
 	if reason := dirs.prepare(e.ctx, e.job.Dir, e.ensureDirectory); reason != "" {
+		if reason == "bad_dir" {
+			return e.badDir()
+		}
 		return Refuse(reason)
 	}
 	if !e.validDirectory() {
-		return Refuse("bad_dir")
+		return e.badDir()
 	}
 	if failures := e.unmetRequirements(); len(failures) > 0 {
 		result := Refuse("requirement_failed")
@@ -64,7 +71,7 @@ func (e *execution) run(dirs *Directories) Result {
 		return result
 	}
 	if !e.validDirectory() {
-		return Refuse("bad_dir")
+		return e.badDir()
 	}
 	code := execute(e.ctx, e.config, e.job.Dir, e.env, e.plan.Main, e.pipes)
 	if code != 0 {

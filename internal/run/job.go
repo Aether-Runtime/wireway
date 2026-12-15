@@ -34,6 +34,10 @@ func (r Result) Exit() int {
 
 func Refuse(reason string) Result { return Result{Status: "refused", Reason: reason, Code: 78} }
 
+func RefuseDetail(reason, detail string) Result {
+	return Result{Status: "refused", Reason: reason, Detail: detail, Code: 78}
+}
+
 type Job struct {
 	ID      string          `json:"id"`
 	Thread  string          `json:"thread"`
@@ -45,9 +49,9 @@ type Job struct {
 	Sub     string          `json:"subscription,omitempty"`
 	Cause   string          `json:"cause"`
 	Depth   int             `json:"depth"`
-	Created time.Time       `json:"created"`
-	Start   time.Time       `json:"started"`
-	End     time.Time       `json:"ended"`
+	Created time.Time       `json:"created,omitzero"`
+	Start   time.Time       `json:"started,omitzero"`
+	End     time.Time       `json:"ended,omitzero"`
 	Cursor  int64           `json:"cursor"`
 	Spec    trigger.Trigger `json:"spec"`
 	Args    []string        `json:"args,omitempty"`

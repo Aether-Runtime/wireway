@@ -67,7 +67,7 @@ func Host(c config.Config) []string {
 		errs = append(errs, "shell must be executable")
 	}
 	if c.Path == "" {
-		errs = append(errs, "path is unset")
+		errs = append(errs, "path is unset (run wireway daemon install or set path in config.toml)")
 	}
 	for _, root := range c.Roots {
 		if !config.Exists(render.Expand(root)) {

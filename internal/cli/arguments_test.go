@@ -38,4 +38,10 @@ func TestHelpWithoutValue(t *testing.T) {
 	if err != nil || !slices.Equal(opts.words, []string{"--help"}) {
 		t.Fatalf("parse --help: %#v, %v", opts, err)
 	}
+	if code := Main([]string{"run", "--help"}); code != 0 {
+		t.Fatalf("wireway run --help exited %d, want 0", code)
+	}
+	if code := Main([]string{"frobnicate"}); code != 64 {
+		t.Fatalf("wireway frobnicate exited %d, want 64", code)
+	}
 }

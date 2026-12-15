@@ -120,6 +120,10 @@ func (d *Daemon) matches(spec trigger.Trigger, e event.Event) bool {
 	return match.Trigger(e, spec.Name, spec.On, spec.Match, d.cfg.Identities[e.Source])
 }
 
+func badDirDetail(dir string, roots []string) string {
+	return fmt.Sprintf("%s is outside configured roots (%s)", dir, strings.Join(roots, ", "))
+}
+
 func (d *Daemon) enqueue(j *run.Job, order int64, reason string) {
 	j.ID = event.ID("run")
 	j.Created = time.Now().UTC()
@@ -127,10 +131,12 @@ func (d *Daemon) enqueue(j *run.Job, order int64, reason string) {
 	if j.Depth > maxChainDepth {
 		reason = "chain_too_deep"
 	}
+	var detail string
 	if reason == "" {
 		dir, root, err := render.Resolve(j.Dir, d.cfg.Roots)
 		if err != nil {
 			reason = "bad_dir"
+			detail = badDirDetail(j.Dir, d.cfg.Roots)
 		} else {
 			j.Dir = dir
 			j.Root = root
@@ -138,7 +144,7 @@ func (d *Daemon) enqueue(j *run.Job, order int64, reason string) {
 	}
 	d.db.Put(*j, order)
 	if reason != "" {
-		d.finish(j, run.Refuse(reason))
+		d.finish(j, run.RefuseDetail(reason, detail))
 	}
 }
 

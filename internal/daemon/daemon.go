@@ -73,6 +73,9 @@ func Serve(parent context.Context, local LocalSource) error {
 		stdin:              make(map[string]*os.File),
 	}
 	daemon.restore()
+	daemon.mu.Lock()
+	fmt.Fprintf(os.Stderr, "wireway: daemon listening on %s (stream=%s, triggers=%d)\n", config.Socket(), daemon.stream, len(daemon.triggers))
+	daemon.mu.Unlock()
 	daemon.tasks.Go(daemon.maintain)
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stop()
