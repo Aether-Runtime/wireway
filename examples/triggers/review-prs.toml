@@ -22,6 +22,8 @@ name = "review-cleanup"
 on = ["github.pull_request.merged", "github.pull_request.closed"]
 run = '''
   for wt in ~/wt/web/review-{number}-*; do
-    [ -d "$wt" ] && git -C ~/code/web worktree remove --force "$wt"
+    if [ -d "$wt" ]; then
+      git -C ~/code/web worktree remove --force "$wt"
+    fi
   done
 '''

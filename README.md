@@ -107,6 +107,29 @@ Existing open issues and PRs are baselined on the first poll without firing, and
 
 > **Unattended agent permissions:** `claude -p` blocks file edits and shell commands unless permitted in your project's `.claude/settings.json` or via CLI flags passed to `claude-thread` (e.g. `--allowedTools`, or `--dangerously-skip-permissions` in an isolated environment). See [examples/README.md](examples/README.md).
 
+### Simpler example: resumable PR review bot (zero scripts)
+
+Triggers don't need helper scripts or worktrees when plain CLIs are enough. A resumable PR reviewer that checks follow-up pushes in the same Claude conversation is one file:
+
+```toml
+# ~/.config/wireway/triggers/review.toml
+[defaults]
+match = { repo = "you/web", draft = false, "head.fork" = false }
+thread = "{repo}:review-{number}"
+
+[[trigger]]
+name = "review"
+on = ["github.pull_request.opened", "github.pull_request.ready"]
+run = 'claude -p --session-id {thread} "Review PR #{number} in {repo} with gh pr diff and post inline findings with gh api."'
+
+[[trigger]]
+name = "re-review"
+on = "github.pull_request.updated"
+run = 'claude -p --resume {thread} "New push to PR #{number}. Re-check with gh pr diff if prior findings were fixed and post a follow-up review."'
+```
+
+(See [examples/triggers/review-prs.toml](examples/triggers/review-prs.toml) if you also want an isolated git worktree to run tests locally.)
+
 ## Trust model
 
 **Trust every installed trigger and every checkout it executes.** Commands run as your user with access to your files, network, and daemon socket. Event bodies (issues, PR descriptions, review comments) can contain untrusted text and prompt injection. On shared repositories, keep `"actor.name" = { is = "me" }` on triggers so only your own actions start an agent, and use an isolated host for untrusted projects.
