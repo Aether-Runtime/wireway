@@ -140,8 +140,14 @@ func OpenLocal(ctx context.Context, configPath, defaultDBPath, extraPath string)
 	if dbPath == "" {
 		dbPath = defaultDBPath
 	}
-	ghToken, ghSource := ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, extraPath)
-	linKey, linSource := ResolveLinearAPIKey()
+	var ghToken, ghSource string
+	if fileCfg.GitHub.Mode != "webhook" {
+		ghToken, ghSource = ResolveGitHubTokenFor(fileCfg.GitHub.APIURL, extraPath)
+	}
+	var linKey, linSource string
+	if fileCfg.Linear.Mode != "webhook" {
+		linKey, linSource = ResolveLinearAPIKey()
+	}
 
 	ghPoll := fileCfg.GitHub.Mode == "poll" ||
 		(fileCfg.GitHub.Mode == "" && (ghToken != "" || len(fileCfg.GitHub.Queries) > 0))

@@ -3,7 +3,7 @@ exec python3 $HARNESS case.py
 import http.server, threading
 
 # End-to-end local daemon polling against Linear GraphQL (no GitHub token needed!).
-state_flag = {"phase": 1}
+state_flag = {"phase": 1, "polls": 0}
 
 class FakeLinear(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -53,6 +53,7 @@ class FakeLinear(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(body)
+        state_flag["polls"] += 1
 
 lin_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeLinear)
 lin_port = lin_srv.server_address[1]
@@ -87,8 +88,8 @@ labels = {{ name = {{ eq = "agent" }} }}
     wait(lambda: js("status")["stream"] == "polling")
     assert not js("status")["red"]
 
-    # Wait for baseline poll, then expose ENG-45.
-    time.sleep(0.3)
+    # Wait for baseline poll to finish (2nd poll only starts after 1st poll commits bootstrapped=1).
+    wait(lambda: state_flag["polls"] >= 2)
     state_flag["phase"] = 2
     done = finished(1)
     assert len(done) == 1 and output(done[0]) == "linear:ENG-45:agent:alex@example.org\n", (done, output(done[0]))
