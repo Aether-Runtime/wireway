@@ -292,7 +292,8 @@ func (a githubAPI) reviewComments(ctx context.Context, d ghDelivery) ([]event.Da
 	path := fmt.Sprintf("/repos/%s/pulls/%d/reviews/%d/comments", d.Repository.Full, d.PR.Number, d.Review.ID)
 	comments := []event.Data{}
 	const pageSize = 100
-	for page := 1; ; page++ {
+	const maxPages = 20
+	for page := 1; page <= maxPages; page++ {
 		var batch []ghInlineComment
 		endpoint := fmt.Sprintf("%s?per_page=%d&page=%d", path, pageSize, page)
 		if err := a.get(ctx, endpoint, &batch); err != nil {
@@ -319,6 +320,7 @@ func (a githubAPI) reviewComments(ctx context.Context, d ghDelivery) ([]event.Da
 			return comments, nil
 		}
 	}
+	return comments, nil
 }
 
 func (a githubAPI) get(ctx context.Context, path string, out any) error {

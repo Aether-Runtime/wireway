@@ -825,3 +825,61 @@ func TestPollerSurfacesSAML403AndAllowsRelabeling(t *testing.T) {
 		t.Fatalf("expected 2 github.issue.labeled events after re-label, got %d", labeledCount)
 	}
 }
+
+func TestBaselineIgnoresAlreadyMergedPRFromNotifications(t *testing.T) {
+	ctx := context.Background()
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/notifications":
+			json.NewEncoder(w).Encode([]map[string]any{{
+				"id":         "n-old-merged",
+				"repository": map[string]any{"full_name": "acme/web"},
+				"subject":    map[string]any{"type": "PullRequest", "url": "https://api.github.com/repos/acme/web/pulls/88"},
+			}})
+		case "/search/issues":
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		case "/repos/acme/web/pulls/88":
+			json.NewEncoder(w).Encode(map[string]any{
+				"number":    88,
+				"title":     "Already merged last week",
+				"state":     "closed",
+				"merged":    true,
+				"merged_by": map[string]any{"login": "alex"},
+				"user":      map[string]any{"login": "alex"},
+				"head":      map[string]any{"ref": "ww-88", "sha": "oldsha", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				"base":      map[string]any{"ref": "main", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				"html_url":  "https://github.com/acme/web/pull/88",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:             ":memory:",
+		NoAuth:             true,
+		GitHubMode:         "poll",
+		GitHubQueries:      []string{"repo:acme/web is:pr author:@me"},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "tok",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := srv.db.Read(ctx, 0)
+	if len(msgs) != 0 {
+		t.Fatalf("expected 0 events on baseline for already-merged PR, got %d", len(msgs))
+	}
+	tracked, _ := srv.db.listPollState(ctx, "pr")
+	if len(tracked) != 0 {
+		t.Fatalf("expected already-merged PR not to be tracked, got %v", tracked)
+	}
+}

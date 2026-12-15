@@ -582,6 +582,30 @@ func (p *githubPoller) handleDiscoveredPR(ctx context.Context, repo string, numb
 	if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), &pr); err != nil {
 		return err
 	}
+	if pr.State != "open" {
+		if baseline {
+			return nil
+		}
+		if p.events["pull_request"] {
+			baseRepo := pr.Base.Repo
+			if baseRepo.Full == "" {
+				baseRepo.Full = repo
+			}
+			fields := pr.prFields(baseRepo)
+			fields["base"] = pr.Base.Ref
+			subject := fmt.Sprintf("github:%s#%d", repo, number)
+			kind, deliveryKind, actor := "github.pull_request.closed", "closed", pr.User.Login
+			if pr.Merged {
+				kind, deliveryKind = "github.pull_request.merged", "merged"
+				if pr.MergedBy.Login != "" {
+					actor = pr.MergedBy.Login
+				}
+			}
+			ev := event.New(kind, subject, fields)
+			return p.emit(ctx, repo, fmt.Sprintf("poll:pr:%s:%s:%s", deliveryKind, key, pr.Head.SHA), ev, actor)
+		}
+		return nil
+	}
 	snap := prSnapshot{
 		Repo:       repo,
 		Number:     number,
@@ -592,7 +616,7 @@ func (p *githubPoller) handleDiscoveredPR(ctx context.Context, repo string, numb
 	}
 	if baseline {
 		p.seedPRSubresources(ctx, &snap)
-	} else if p.events["pull_request"] && pr.State == "open" {
+	} else if p.events["pull_request"] {
 		baseRepo := pr.Base.Repo
 		if baseRepo.Full == "" {
 			baseRepo.Full = repo

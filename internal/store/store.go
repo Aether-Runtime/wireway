@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"os"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -32,6 +33,9 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		db.Close()
 		return nil, err
+	}
+	if path != ":memory:" {
+		_ = os.Chmod(path, 0600)
 	}
 	return &Store{db: db}, nil
 }

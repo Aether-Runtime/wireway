@@ -209,6 +209,9 @@ func (d *Daemon) installationToken(repo string) Frame {
 	d.mu.Lock()
 	server := d.cfg.Server
 	d.mu.Unlock()
+	if server == "" || server == "local" {
+		return problem(1, "installation tokens require a hosted event server")
+	}
 	client := hosted.Client{Server: server, Token: check.Token()}
 	token, err := client.InstallationToken(d.ctx, repo)
 	if err != nil {

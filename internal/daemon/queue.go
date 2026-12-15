@@ -108,12 +108,12 @@ func (d *Daemon) execute(ctx context.Context, job run.Job, cfg check.Config, sec
 	if err := os.MkdirAll(filepath.Dir(output(job.ID, "stdout")), 0700); err != nil {
 		return run.Refuse("output_error")
 	}
-	stdout, err := os.Create(output(job.ID, "stdout"))
+	stdout, err := os.OpenFile(output(job.ID, "stdout"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return run.Refuse("output_error")
 	}
 	defer stdout.Close()
-	stderr, err := os.Create(output(job.ID, "stderr"))
+	stderr, err := os.OpenFile(output(job.ID, "stderr"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return run.Refuse("output_error")
 	}
