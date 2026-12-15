@@ -128,8 +128,75 @@ func parseSingle(path string, data []byte, fields map[string]any) ([]Trigger, []
 	return []Trigger{spec}, v.problems
 }
 
+type triggerDefaults struct {
+	Match    map[string]any `toml:"match"`
+	Dir      string         `toml:"dir"`
+	Ensure   string         `toml:"ensure"`
+	Requires []Requirement  `toml:"requires"`
+	Thread   string         `toml:"thread"`
+	Limits   Limits         `toml:"limits"`
+}
+
+func cloneRequirements(reqs []Requirement) []Requirement {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make([]Requirement, len(reqs))
+	for i, r := range reqs {
+		cp := make(Requirement, len(r))
+		for k, v := range r {
+			cp[k] = v
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func applyDefaults(spec *Trigger, d *triggerDefaults, itemFields, defaultFields map[string]any) map[string]any {
+	if d == nil {
+		return itemFields
+	}
+	merged := make(map[string]any, len(itemFields)+len(defaultFields))
+	for k, v := range itemFields {
+		merged[k] = v
+	}
+	if _, set := itemFields["dir"]; !set && d.Dir != "" {
+		spec.Dir = d.Dir
+		merged["dir"] = d.Dir
+	}
+	if _, set := itemFields["ensure"]; !set && d.Ensure != "" {
+		spec.Ensure = d.Ensure
+		merged["ensure"] = d.Ensure
+	}
+	if _, set := itemFields["thread"]; !set && d.Thread != "" {
+		spec.Thread = d.Thread
+		merged["thread"] = d.Thread
+	}
+	if _, set := itemFields["limits"]; !set && defaultFields["limits"] != nil {
+		spec.Limits = d.Limits
+		merged["limits"] = defaultFields["limits"]
+	}
+	if _, set := itemFields["requires"]; !set && len(d.Requires) > 0 {
+		spec.Requires = cloneRequirements(d.Requires)
+		merged["requires"] = defaultFields["requires"]
+	}
+	if len(d.Match) > 0 {
+		m := make(map[string]any, len(d.Match)+len(spec.Match))
+		for k, v := range d.Match {
+			m[k] = v
+		}
+		for k, v := range spec.Match {
+			m[k] = v
+		}
+		spec.Match = m
+		merged["match"] = m
+	}
+	return merged
+}
+
 func parseMulti(path string, data []byte, fields map[string]any) ([]Trigger, []Problem) {
 	var document struct {
+		Defaults *triggerDefaults `toml:"defaults"`
 		Triggers []struct {
 			Name string `toml:"name"`
 			Trigger
@@ -146,8 +213,18 @@ func parseMulti(path string, data []byte, fields map[string]any) ([]Trigger, []P
 	lines := strings.Split(string(data), "\n")
 	blockStarts := triggerBlockStarts(lines)
 	rawItems, _ := fields["trigger"].([]any)
+	defaultFields, _ := fields["defaults"].(map[string]any)
 	var specs []Trigger
 	var problems []Problem
+	if document.Defaults != nil {
+		dv := validator{path: path, lines: lines}
+		for _, k := range []string{"dir", "ensure", "thread"} {
+			if v, ok := defaultFields[k]; ok && v == "" {
+				dv.report(k, "empty "+k)
+			}
+		}
+		problems = append(problems, dv.problems...)
+	}
 	seen := map[string]bool{}
 	for i, item := range document.Triggers {
 		spec := item.Trigger
@@ -157,12 +234,13 @@ func parseMulti(path string, data []byte, fields map[string]any) ([]Trigger, []P
 		if i < len(rawItems) {
 			itemFields, _ = rawItems[i].(map[string]any)
 		}
+		mergedFields := applyDefaults(&spec, document.Defaults, itemFields, defaultFields)
 		startLine := 0
 		if i < len(blockStarts) {
 			startLine = blockStarts[i]
 		}
 		v := validator{path: path, lines: lines, startLine: startLine, multi: true}
-		v.validate(spec, itemFields)
+		v.validate(spec, mergedFields)
 		if spec.Name != "" {
 			if seen[spec.Name] {
 				v.report("name", "duplicate trigger name "+spec.Name)

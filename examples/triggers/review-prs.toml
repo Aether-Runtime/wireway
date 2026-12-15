@@ -1,9 +1,14 @@
-# examples/triggers/review-prs.toml
-on = ["github.pull_request.opened", "github.pull_request.ready"]
-match = { repo = "acme/web", draft = false, "head.fork" = false }
+[defaults]
+match = { repo = "acme/web" }
+thread = "{repo}:review-{number}"
+
+[[trigger]]
+name = "review-prs"
+on = ["github.pull_request.opened", "github.pull_request.ready", "github.pull_request.updated"]
+match = { draft = false, "head.fork" = false }
 dir = "~/wt/web/review-{number}-{head.sha}"
 ensure = "git -C ~/code/web fetch origin && git -C ~/code/web worktree add --detach {dir} {head.sha}"
-run = "claude -p \"Review the PR described on stdin. Run the tests. Post findings with gh.\""
+run = 'claude-thread {thread} "$(cat ~/.config/wireway/prompts/review.md)"'
 requires = [
   { cli = "claude" },
   { cli = "gh" },
@@ -11,3 +16,12 @@ requires = [
   { check = 'status=$(git status --porcelain) && test -z "$status"' },
 ]
 limits = { time = "45m" }
+
+[[trigger]]
+name = "review-cleanup"
+on = ["github.pull_request.merged", "github.pull_request.closed"]
+run = '''
+  for wt in ~/wt/web/review-{number}-*; do
+    [ -d "$wt" ] && git -C ~/code/web worktree remove --force "$wt"
+  done
+'''

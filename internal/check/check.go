@@ -128,13 +128,14 @@ func connectionErrors(c config.Config, t trigger.Trigger) []string {
 
 func Trigger(c config.Config, t trigger.Trigger, secrets map[string]string) []string {
 	errs := connectionErrors(c, t)
+	path := c.EffectivePath()
 	for _, r := range t.Requires {
 		if k := r["secret"]; k != "" {
 			if _, ok := secrets[k]; !ok {
 				errs = append(errs, "missing secret "+k)
 			}
 		}
-		if v := r["cli"]; v != "" && !cliAvailable(c.Path, v) {
+		if v := r["cli"]; v != "" && !cliAvailable(path, v) {
 			errs = append(errs, "missing or incompatible cli "+v)
 		}
 	}

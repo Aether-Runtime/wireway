@@ -71,7 +71,7 @@ func (j Job) Context() render.Context {
 func (j Job) Environment(c config.Config, secrets map[string]string) []string {
 	env := map[string]string{
 		"SHELL":               c.Shell,
-		"PATH":                c.Path,
+		"PATH":                c.EffectivePath(),
 		"WIREWAY_RUN":         j.ID,
 		"WIREWAY_THREAD":      j.Thread,
 		"WIREWAY_THREAD_TURN": fmt.Sprint(j.Turn),

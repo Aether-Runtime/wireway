@@ -141,3 +141,21 @@ func Exists(p string) bool {
 	s, e := os.Stat(p)
 	return e == nil && s.IsDir()
 }
+
+// EffectivePath returns c.Path with <ConfigDir>/bin prepended when that
+// directory exists and is not already on PATH.
+func (c Config) EffectivePath() string {
+	bin := filepath.Join(ConfigDir(), "bin")
+	if !Exists(bin) {
+		return c.Path
+	}
+	for _, entry := range filepath.SplitList(c.Path) {
+		if entry == bin {
+			return c.Path
+		}
+	}
+	if c.Path == "" {
+		return bin
+	}
+	return bin + string(os.PathListSeparator) + c.Path
+}

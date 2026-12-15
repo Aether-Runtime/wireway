@@ -8,12 +8,11 @@ Requires [`gh`](https://cli.github.com/) logged in (`gh auth status`) and your a
 
 ```sh
 brew install Aether-Runtime/tap/wireway
-wireway daemon install
 ```
 
-`wireway daemon install` installs and starts the background service (`launchd` on macOS, `systemd` on Linux) and records your `PATH`. (The Homebrew formula also installs the `ww` symlink.)
+(The Homebrew formula also installs the `ww` symlink.)
 
-Configure local polling and your worktree root in `~/.config/wireway/config.toml`:
+Configure local polling and your worktree root in `~/.config/wireway/config.toml`, then install and start the background service (`launchd` on macOS, `systemd` on Linux — which also records your `PATH`):
 
 ```toml
 # ~/.config/wireway/config.toml
@@ -22,6 +21,10 @@ roots = ["~/wt"]
 
 [identities]
 github = "you"
+```
+
+```sh
+wireway daemon install
 ```
 
 Add a repo-scoped query to `~/.config/wireway/serve.toml` (see [examples/serve.toml](examples/serve.toml); Linear polling works the same way with `LINEAR_API_KEY` and a `[linear]` block using Linear's native GraphQL `IssueFilter`):
@@ -45,7 +48,7 @@ queries = [
 # labels = { name = { eq = "agent" } }
 ```
 
-And install the bundled example helpers and three-block lifecycle file (Homebrew installs `examples/` under `$(brew --prefix wireway)/share/wireway/examples`):
+Copy the bundled helper scripts and prompts into `~/.config/wireway/` (wireway adds `~/.config/wireway/bin` to `PATH` automatically; Homebrew installs `examples/` under `$(brew --prefix wireway)/share/wireway/examples`):
 
 ```sh
 ex="$(brew --prefix wireway)/share/wireway/examples"
@@ -57,34 +60,36 @@ Then save `~/.config/wireway/triggers/implement-github.toml`:
 
 ```toml
 # ~/.config/wireway/triggers/implement-github.toml
+[defaults]
+match = { repo = "you/web" }
+limits = { time = "3h" }
+
 [[trigger]]
 name = "implement-github"
 on = "github.issue.labeled"
-match = { repo = "you/web", label = "agent", "actor.name" = { is = "me" } }
+match = { label = "agent", "actor.name" = { is = "me" } }
 dir = "~/wt/web/ww-{number}"
-ensure = "~/.config/wireway/bin/create-worktree ~/code/web ww-{number} {dir}"
+ensure = "create-worktree ~/code/web ww-{number} {dir}"
 thread = "{repo}:ww-{number}"
-run = "~/.config/wireway/bin/claude-thread {thread} \"$(cat ~/.config/wireway/prompts/implement.md)\""
+run = 'claude-thread {thread} "$(cat ~/.config/wireway/prompts/implement.md)"'
 requires = [{ cli = "claude" }, { cli = "gh" }]
-limits = { time = "3h" }
 
 [[trigger]]
 name = "follow-up"
 on = ["github.check.failed", "github.pull_request.review"]
-match = { repo = "you/web", branch = { glob = "ww-*" } }
+match = { branch = { glob = "ww-*" } }
 dir = "~/wt/web/{branch}"
 thread = "{repo}:{branch}"
-run = "~/.config/wireway/bin/claude-thread {thread}"
+run = "claude-thread {thread}"
 requires = [{ cli = "claude" }, { cli = "gh" }]
-limits = { time = "3h" }
 
 [[trigger]]
 name = "cleanup"
 on = ["github.pull_request.merged", "github.pull_request.closed"]
-match = { repo = "you/web", branch = { glob = "ww-*" } }
+match = { branch = { glob = "ww-*" } }
 dir = "~/wt/web/{branch}"
 thread = "{repo}:{branch}"
-run = "~/.config/wireway/bin/remove-worktree-if-safe {dir} {head.sha}"
+run = "remove-worktree-if-safe {dir} {head.sha}"
 ```
 
 Verify everything is wired up (including that your poll queries cover your triggers), then label an issue `agent`:

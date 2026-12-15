@@ -118,6 +118,15 @@ name = "two"
 on = "github.check.failed"
 run = "echo {head.sha}"
 `,
+		"empty default dir": `
+[defaults]
+dir = ""
+
+[[trigger]]
+name = "one"
+on = "github.issue.labeled"
+run = "true"
+`,
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -125,5 +134,56 @@ run = "echo {head.sha}"
 				t.Fatalf("expected error for %s", name)
 			}
 		})
+	}
+}
+
+func TestMultiTriggerDefaults(t *testing.T) {
+	doc := `
+[defaults]
+match = { repo = "acme/web", draft = false }
+dir = "~/wt/web/review-{number}"
+thread = "{repo}:review-{number}"
+requires = [{ cli = "claude" }]
+limits = { time = "30m" }
+
+[[trigger]]
+name = "review"
+on = ["github.pull_request.opened", "github.pull_request.updated"]
+match = { "head.fork" = false }
+run = "review-pr {thread}"
+
+[[trigger]]
+name = "cleanup"
+on = ["github.pull_request.merged", "github.pull_request.closed"]
+match = { draft = true }
+requires = []
+limits = { time = "5m" }
+run = "rm -rf {dir}"
+`
+	specs, issues := ParseAll("review.toml", []byte(doc))
+	if len(issues) > 0 {
+		t.Fatalf("unexpected problems: %v", issues)
+	}
+	if len(specs) != 2 {
+		t.Fatalf("expected 2 triggers, got %d", len(specs))
+	}
+	rev, clean := specs[0], specs[1]
+	if rev.Dir != "~/wt/web/review-{number}" || rev.Thread != "{repo}:review-{number}" || rev.Limits.Time != "30m" {
+		t.Fatalf("defaults not inherited on review: %+v", rev)
+	}
+	if rev.Match["repo"] != "acme/web" || rev.Match["draft"] != false || rev.Match["head.fork"] != false {
+		t.Fatalf("match not merged on review: %+v", rev.Match)
+	}
+	if len(rev.Requires) != 1 || rev.Requires[0]["cli"] != "claude" {
+		t.Fatalf("requires not inherited on review: %+v", rev.Requires)
+	}
+	if clean.Match["repo"] != "acme/web" || clean.Match["draft"] != true {
+		t.Fatalf("match override failed on cleanup: %+v", clean.Match)
+	}
+	if len(clean.Requires) != 0 {
+		t.Fatalf("explicit empty requires should override defaults: %+v", clean.Requires)
+	}
+	if clean.Limits.Time != "5m" {
+		t.Fatalf("explicit limits should override defaults: %+v", clean.Limits)
 	}
 }
