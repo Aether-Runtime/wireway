@@ -1,0 +1,60 @@
+version: 2
+
+project_name: wireway
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: wireway
+    main: ./cmd/wireway
+    binary: wireway
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X wireway/internal/cli.Version={{.Version}}
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - examples/**/*
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+brews:
+  - name: wireway
+    repository:
+      owner: Aether-Runtime
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Formula
+    homepage: https://github.com/Aether-Runtime/wireway
+    description: Run local commands and resumable agent threads when GitHub or webhook events happen
+    license: Apache-2.0
+    extra_install: |
+      bin.install_symlink "wireway" => "ww"
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/wireway version")
+      assert_match version.to_s, shell_output("#{bin}/ww version")

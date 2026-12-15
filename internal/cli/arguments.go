@@ -44,7 +44,7 @@ func parse(argv []string) (options, error) {
 			o.json = true
 			continue
 		}
-		if a == "--help" || !strings.HasPrefix(a, "--") {
+		if a == "--help" || a == "--version" || !strings.HasPrefix(a, "--") {
 			o.words = append(o.words, a)
 			continue
 		}

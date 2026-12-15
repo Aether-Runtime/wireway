@@ -14,6 +14,8 @@ import (
 	"wireway/internal/serve"
 )
 
+var Version = "dev"
+
 const usage = `wireway — run commands when events happen
 
   wireway check [--static] [file or directory ...]     wireway add FILE
@@ -52,6 +54,8 @@ func Main(argv []string) int {
 	switch name {
 	case "help", "-h", "--help":
 		return opt.show(usage)
+	case "version", "-v", "--version":
+		return opt.show(Version)
 	case "daemon":
 		return opt.daemon(args)
 	case "serve":
