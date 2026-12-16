@@ -52,7 +52,8 @@ func Serve(parent context.Context, local LocalSource) error {
 		return err
 	}
 	defer lock.Close()
-	db, err := store.Open(filepath.Join(state, "wireway.db"))
+	journal := filepath.Join(state, "wireway.db")
+	db, err := store.Open(journal)
 	if err != nil {
 		return err
 	}
@@ -72,7 +73,9 @@ func Serve(parent context.Context, local LocalSource) error {
 		waitingFor:         make(waitGraph),
 		stdin:              make(map[string]*os.File),
 	}
-	daemon.restore()
+	if err := daemon.restore(); err != nil {
+		return fmt.Errorf("journal %s: %w", journal, err)
+	}
 	daemon.mu.Lock()
 	fmt.Fprintf(os.Stderr, "wireway: daemon listening on %s (stream=%s, triggers=%d)\n", config.Socket(), daemon.stream, len(daemon.triggers))
 	daemon.mu.Unlock()
@@ -133,10 +136,18 @@ func (d *Daemon) accept(listener net.Listener) error {
 	}
 }
 
-func (d *Daemon) restore() {
+func (d *Daemon) restore() error {
+	var journalErr error
 	d.mu.Lock()
-	d.db.Atomic(d.upgradeSubscriptions)
+	d.db.Atomic(func() {
+		if journalErr = d.upgradeSubscriptions(); journalErr == nil {
+			journalErr = d.db.CheckRuns()
+		}
+	})
 	d.mu.Unlock()
+	if journalErr != nil {
+		return journalErr
+	}
 	d.reload(false)
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -151,6 +162,7 @@ func (d *Daemon) restore() {
 		d.schedules(time.Now())
 	})
 	d.dispatch()
+	return nil
 }
 
 func (d *Daemon) maintain() {

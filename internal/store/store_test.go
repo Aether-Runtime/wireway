@@ -99,3 +99,40 @@ func TestHistoryFiltersAndOrder(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Records written before trigger.Trigger had json tags used Go field names
+// for the spec. Keys match tags case-insensitively, so they still load.
+func TestRecordLoadsGoCasedSpec(t *testing.T) {
+	db := journal(t)
+	record := `{"id":"run_1","thread":"T","turn":1,"dir":"/w","cause":"evt_1","depth":0,"cursor":0,` +
+		`"spec":{"Name":"review","On":["github.pull_request.opened"],"Match":{"repo":"acme/web"},"Dir":"/w","Run":"claude","Ensure":"",` +
+		`"Requires":[{"secret":"API_KEY"}],"Thread":"{repo}","Schedule":{"Cron":"0 9 * * *","TZ":"UTC","At":"0001-01-01T00:00:00Z"},"Limits":{"Time":"45m"}},` +
+		`"status":"queued","exit_code":0}`
+	db.exec("INSERT INTO runs(id,status,ord,record,created) VALUES('run_1','queued',1,?,1)", record)
+	spec := db.Job("run_1").Spec
+	if spec.Name != "review" || spec.Requires[0]["secret"] != "API_KEY" || spec.Limits.Time != "45m" || spec.Schedule.TZ != "UTC" || spec.Match["repo"] != "acme/web" {
+		t.Fatalf("lost spec fields: %+v", spec)
+	}
+	if queued := db.Queued(); len(queued) != 1 || queued[0].Spec.Limits.Time != "45m" {
+		t.Fatalf("queued %+v", queued)
+	}
+}
+
+func TestRecordRejectsUnknownKeys(t *testing.T) {
+	db := journal(t)
+	db.Put(run.Job{ID: "run_1", Result: run.Result{Status: "done"}}, 1)
+	if err := db.CheckRuns(); err != nil {
+		t.Fatal(err)
+	}
+	db.exec(`UPDATE runs SET record=json_set(CAST(record AS TEXT),'$.spec.timeout','45m') WHERE id='run_1'`)
+	want := `load runs record run_1: json: unknown field "timeout"`
+	if err := db.CheckRuns(); err == nil || err.Error() != want {
+		t.Fatalf("CheckRuns: %v, want %s", err, want)
+	}
+	defer func() {
+		if message := fmt.Sprint(recover()); message != "wireway journal: "+want {
+			t.Fatalf("panic %q", message)
+		}
+	}()
+	db.History(RunFilter{})
+}

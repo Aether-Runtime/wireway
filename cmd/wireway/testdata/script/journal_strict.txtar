@@ -1,0 +1,35 @@
+exec python3 $HARNESS case.py
+-- case.py --
+def refuses_to_start(table, row, message):
+    r = subprocess.run(["wireway", "daemon"], capture_output=True, text=True, timeout=12)
+    want = f"journal {state / 'wireway.db'}: load {table} record {row}: {message}\n"
+    assert (r.returncode, r.stderr) == (75, want), (r.returncode, r.stderr)
+
+
+def rewrite(table, row, change):
+    with sqlite3.connect(state / "wireway.db") as db:
+        (raw,) = db.execute(f"SELECT record FROM {table} WHERE id=?", (row,)).fetchone()
+        record = json.loads(raw)
+        change(record)
+        db.execute(f"UPDATE {table} SET record=? WHERE id=?", (json.dumps(record).encode(), row))
+
+
+start()
+sub = on(review, "--match", "repo=acme/web", "--until", closed)
+run_id = detach("true")
+cli("runs", "wait", run_id)
+stop()
+
+# A subscription saved by v0.2.x with wireway on --pr 130.
+rewrite("subs", sub, lambda r: r.update(pr=130))
+refuses_to_start("subs", sub, 'json: unknown field "pr"')
+rewrite("subs", sub, lambda r: r.pop("pr"))
+
+# A run saved by a build whose trigger spec has a key this one lacks.
+rewrite("runs", run_id, lambda r: r["spec"].update(retries=2))
+refuses_to_start("runs", run_id, 'json: unknown field "retries"')
+rewrite("runs", run_id, lambda r: r["spec"].pop("retries"))
+
+start()
+assert [s["id"] for s in subs()] == [sub]
+assert [j["id"] for j in jobs()] == [run_id]
