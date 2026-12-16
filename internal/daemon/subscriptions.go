@@ -89,8 +89,16 @@ func (s *Subscription) setIdentity() {
 	s.Key = subscriptionKey(s.legacyKey(), s.Dir, s.Once, s.Until)
 }
 
-func (d *Daemon) upgradeSubscriptions() {
-	for _, sub := range d.subs() {
+func (d *Daemon) upgradeSubscriptions() error {
+	var subs []Subscription
+	for _, row := range d.db.Subscriptions() {
+		sub, err := store.Record[Subscription]("subs", row)
+		if err != nil {
+			return err
+		}
+		subs = append(subs, sub)
+	}
+	for _, sub := range subs {
 		previous := sub.Key
 		sub.setIdentity()
 		if previous != sub.Key {
@@ -98,6 +106,7 @@ func (d *Daemon) upgradeSubscriptions() {
 			d.db.RekeyDeliveries(previous, sub.Key)
 		}
 	}
+	return nil
 }
 
 func (d *Daemon) scopeSubscription(s *Subscription, parentID string) (int64, error) {
@@ -181,10 +190,10 @@ func (d *Daemon) catchUp(s Subscription, cursor int64) {
 }
 
 func (d *Daemon) subs() []Subscription {
-	records := d.db.Subscriptions()
-	result := make([]Subscription, 0, len(records))
-	for _, record := range records {
-		result = append(result, store.Decode[Subscription](record))
+	rows := d.db.Subscriptions()
+	result := make([]Subscription, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, store.MustRecord[Subscription]("subs", row))
 	}
 	return result
 }

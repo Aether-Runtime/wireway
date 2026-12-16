@@ -8,8 +8,8 @@ func (s *Store) RemoveSubscription(id string) bool {
 	return s.exec("DELETE FROM subs WHERE id=?", id) > 0
 }
 
-func (s *Store) Subscriptions() []string {
-	return s.column("SELECT record FROM subs ORDER BY rowid")
+func (s *Store) Subscriptions() []Row {
+	return s.rows("SELECT id, record FROM subs ORDER BY rowid")
 }
 
 func (s *Store) SubscriptionID(identity string) string {

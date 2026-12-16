@@ -56,7 +56,7 @@ func sendDaemon(req daemon.Request, timeout time.Duration) (daemon.Frame, error)
 	if timeout > 0 {
 		conn.SetDeadline(time.Now().Add(timeout))
 	}
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
+	if err := daemon.WriteRequest(conn, req); err != nil {
 		return daemon.Frame{}, err
 	}
 	var ack daemon.Frame
@@ -72,7 +72,7 @@ func (o options) call(req daemon.Request) int {
 		return o.fail(75, "daemon unavailable: "+err.Error()+" (run wireway daemon install or wireway daemon)")
 	}
 	defer conn.Close()
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
+	if err := daemon.WriteRequest(conn, req); err != nil {
 		return o.fail(75, err)
 	}
 	if req.Op == "run" && !req.Detach {
@@ -117,7 +117,7 @@ func cancelOnSignal(id string) func() {
 				return
 			}
 			defer client.Close()
-			json.NewEncoder(client).Encode(daemon.Request{Op: "cancel", ID: id})
+			daemon.WriteRequest(client, daemon.Request{Op: "cancel", ID: id})
 		}
 	}()
 	return func() {

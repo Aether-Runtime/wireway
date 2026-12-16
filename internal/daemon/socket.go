@@ -2,10 +2,13 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -17,29 +20,74 @@ import (
 	"github.com/Aether-Runtime/wireway/internal/store"
 )
 
+// Protocol versions Request and Frame. Bump it whenever either changes
+// shape or meaning: a CLI and a daemon from builds with different
+// protocols refuse each other instead of dropping what they don't know.
+const Protocol = 1
+
 type Request struct {
-	Op     string
-	ID     string
-	Source string
-	Params map[string]string
-	Parent string
+	Protocol int               `json:"protocol"`
+	Op       string            `json:"op"`
+	ID       string            `json:"id"`
+	Source   string            `json:"source"`
+	Params   map[string]string `json:"params"`
+	Parent   string            `json:"parent"`
 
-	Dir    string
-	Thread string
-	Ensure string
-	Term   string
-	Args   []string
-	Detach bool
+	Dir    string   `json:"dir"`
+	Thread string   `json:"thread"`
+	Ensure string   `json:"ensure"`
+	Term   string   `json:"term"`
+	Args   []string `json:"args"`
+	Detach bool     `json:"detach"`
 
-	Trigger string
-	Since   string
-	On      string
-	Follow  bool
-	Active  bool
-	Count   bool
+	Trigger string `json:"trigger"`
+	Since   string `json:"since"`
+	On      string `json:"on"`
+	Follow  bool   `json:"follow"`
+	Active  bool   `json:"active"`
+	Count   bool   `json:"count"`
 
-	Sub   Subscription
-	Event []byte
+	Sub   Subscription `json:"sub"`
+	Event []byte       `json:"event"`
+}
+
+// WriteRequest sends req to the daemon, stamped with this build's Protocol.
+func WriteRequest(w io.Writer, req Request) error {
+	req.Protocol = Protocol
+	return json.NewEncoder(w).Encode(req)
+}
+
+// decodeRequest checks the protocol before anything else, so a mismatched
+// client hears that rather than a complaint about a field.
+func decodeRequest(line []byte) (Request, int, error) {
+	var version struct {
+		Protocol int `json:"protocol"`
+	}
+	if err := event.DecodeJSON(line, &version); err != nil {
+		return Request{}, 64, fmt.Errorf("invalid request: %w", err)
+	}
+	if version.Protocol != Protocol {
+		return Request{}, 75, protocolMismatch(version.Protocol)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.UseNumber()
+	decoder.DisallowUnknownFields()
+	var req Request
+	if err := decoder.Decode(&req); err != nil {
+		return Request{}, 64, fmt.Errorf("invalid request: %w", err)
+	}
+	return req, 0, nil
+}
+
+func protocolMismatch(client int) error {
+	if client > Protocol {
+		restart := "systemctl --user restart wireway.service"
+		if runtime.GOOS == "darwin" {
+			restart = "wireway daemon install"
+		}
+		return fmt.Errorf("the daemon is older than this wireway (socket protocol %d, daemon %d): restart it with %s", client, Protocol, restart)
+	}
+	return fmt.Errorf("this wireway is older than the daemon (socket protocol %d, daemon %d): put the daemon's wireway build first on PATH", client, Protocol)
 }
 
 type Frame struct {
@@ -71,9 +119,9 @@ func (d *Daemon) handle(conn net.Conn) {
 		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		return encoder.Encode(frame)
 	}
-	var req Request
-	if err := event.DecodeJSON(line, &req); err != nil {
-		send(problem(64, "invalid request"))
+	req, code, err := decodeRequest(line)
+	if err != nil {
+		send(problem(code, err.Error()))
 		return
 	}
 	switch req.Op {

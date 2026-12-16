@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -119,6 +120,8 @@ func JSON(v any) []byte {
 	return b
 }
 
+// Decode reads JSON the daemon did not write itself, such as event bodies
+// from an event server, which may carry fields newer than this build.
 func Decode[T any](s string) (v T) {
 	if s != "" {
 		must(event.DecodeJSON([]byte(s), &v))
@@ -126,14 +129,70 @@ func Decode[T any](s string) (v T) {
 	return
 }
 
+// Record reads a row the daemon wrote itself. Every key must be one this
+// build knows: dropping an unknown key would silently change what the row
+// does, such as a subscription losing a filter or a job its time limit.
+func Record[T any](table string, row Row) (v T, err error) {
+	decoder := json.NewDecoder(strings.NewReader(row.Record))
+	decoder.UseNumber()
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&v); err != nil {
+		return v, fmt.Errorf("load %s record %s: %w", table, row.ID, err)
+	}
+	return v, nil
+}
+
+// MustRecord is Record for a row the daemon has already read at startup
+// or wrote since, so failing to load it means the journal is damaged.
+func MustRecord[T any](table string, row Row) T {
+	v, err := Record[T](table, row)
+	must(err)
+	return v
+}
+
+// Row is a daemon-written record and the id it is stored under.
+type Row struct {
+	ID     string
+	Record string
+}
+
+func (s *Store) rows(query string, args ...any) []Row {
+	result, err := s.conn().Query(query, args...)
+	must(err)
+	defer result.Close()
+	var rows []Row
+	for result.Next() {
+		var row Row
+		must(result.Scan(&row.ID, &row.Record))
+		rows = append(rows, row)
+	}
+	must(result.Err())
+	return rows
+}
+
+// CheckRuns reads every run record, so that one this build cannot load
+// stops the daemon at startup instead of when something first reads it.
+func (s *Store) CheckRuns() error {
+	for _, row := range s.rows("SELECT id, record FROM runs") {
+		if _, err := Record[run.Job]("runs", row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) Job(id string) run.Job {
-	return Decode[run.Job](s.one("SELECT record FROM runs WHERE id=?", id))
+	record := s.one("SELECT record FROM runs WHERE id=?", id)
+	if record == "" {
+		return run.Job{}
+	}
+	return MustRecord[run.Job]("runs", Row{id, record})
 }
 
 func (s *Store) jobs(where string, args ...any) []run.Job {
 	var out []run.Job
-	for _, v := range s.column("SELECT record FROM runs "+where, args...) {
-		out = append(out, Decode[run.Job](v))
+	for _, row := range s.rows("SELECT id, record FROM runs "+where, args...) {
+		out = append(out, MustRecord[run.Job]("runs", row))
 	}
 	return out
 }
