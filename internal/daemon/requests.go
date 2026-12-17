@@ -47,6 +47,12 @@ func (d *Daemon) request(req *Request, stdin io.Reader) Frame {
 		return reply(req.ID)
 	case "runs":
 		return d.listRuns(*req)
+	case "threads":
+		return reply(d.db.Threads(req.Active))
+	case "thread_close":
+		return d.closeThread(req.ID)
+	case "thread_reopen":
+		return d.reopenThread(req.ID)
 	case "run":
 		return d.manual(req, stdin)
 	case "cancel", "log", "wait":
@@ -201,4 +207,41 @@ func (d *Daemon) listRuns(req Request) Frame {
 		return reply(len(jobs))
 	}
 	return reply(jobs)
+}
+
+func (d *Daemon) closeThread(idOrKey string) Frame {
+	var thread store.Thread
+	var ok bool
+	d.db.Atomic(func() {
+		thread, ok = d.db.SetThreadStatus(idOrKey, "closed")
+		if !ok {
+			return
+		}
+		for _, active := range d.active {
+			if active.thread == thread.ID {
+				active.cancel()
+			}
+		}
+		for _, q := range d.db.Queued() {
+			if q.Thread == thread.ID {
+				d.finish(&q, run.Canceled())
+			}
+		}
+	})
+	if !ok {
+		return problem(64, "unknown thread")
+	}
+	return reply(thread)
+}
+
+func (d *Daemon) reopenThread(idOrKey string) Frame {
+	var thread store.Thread
+	var ok bool
+	d.db.Atomic(func() {
+		thread, ok = d.db.SetThreadStatus(idOrKey, "open")
+	})
+	if !ok {
+		return problem(64, "unknown thread")
+	}
+	return reply(thread)
 }

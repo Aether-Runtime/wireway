@@ -175,6 +175,7 @@ type ghSearchItem struct {
 	RepositoryURL string           `json:"repository_url"`
 	State         string           `json:"state"`
 	UpdatedAt     string           `json:"updated_at"`
+	Comments      int              `json:"comments"`
 	Draft         bool             `json:"draft"`
 	User          ghsource.User    `json:"user"`
 	Labels        []ghsource.Label `json:"labels"`
@@ -266,6 +267,8 @@ type issueSnapshot struct {
 	Labels        []string         `json:"labels"`
 	UpdatedAt     string           `json:"updated_at,omitempty"`
 	LabelEventIDs map[string]int64 `json:"label_event_ids,omitempty"`
+	LastCommentID int64            `json:"last_comment_id,omitempty"`
+	CommentPage   int              `json:"comment_page,omitempty"`
 }
 
 type apiStatusError struct {
@@ -288,7 +291,9 @@ type prSnapshot struct {
 	HeadRef       string          `json:"head_ref"`
 	Draft         bool            `json:"draft"`
 	LastReviewID  int64           `json:"last_review_id"`
+	ReviewPage    int             `json:"review_page,omitempty"`
 	LastCommentID int64           `json:"last_comment_id"`
+	CommentPage   int             `json:"comment_page,omitempty"`
 	SeenChecks    map[string]bool `json:"seen_checks,omitempty"`
 }
 
@@ -467,7 +472,7 @@ func (p *githubPoller) pollNotifications(ctx context.Context) error {
 			case "PullRequest":
 				recordErr(p.handleDiscoveredPR(ctx, repo, num, !seeded))
 			case "Issue":
-				if p.events["issues"] {
+				if p.events["issues"] || p.events["issue_comment"] {
 					var raw ghSearchItem
 					if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/issues/%d", repo, num), &raw); err == nil {
 						raw.RepositoryURL = "https://api.github.com/repos/" + repo
@@ -536,7 +541,7 @@ func (p *githubPoller) pollOnce(ctx context.Context) error {
 				}
 				if item.PullRequest != nil {
 					recordErr(p.handleDiscoveredPR(ctx, repo, item.Number, !seeded))
-				} else if p.events["issues"] {
+				} else if p.events["issues"] || p.events["issue_comment"] {
 					recordErr(p.handleIssue(ctx, repo, item, !seeded))
 				}
 			}
@@ -594,6 +599,8 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 			Labels:        labels,
 			UpdatedAt:     item.UpdatedAt,
 			LabelEventIDs: prev.LabelEventIDs,
+			LastCommentID: prev.LastCommentID,
+			CommentPage:   prev.CommentPage,
 		})
 		if err != nil {
 			return err
@@ -601,13 +608,16 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 		return p.db.setPollState(ctx, "issue", key, string(b))
 	}
 	if baseline {
-		if len(labels) > 0 {
+		if len(labels) > 0 && p.events["issues"] {
 			eventsByLabel := p.labelEvents(ctx, repo, item.Number)
 			for _, label := range labels {
 				if id := eventsByLabel[label].eventID; id > prev.LabelEventIDs[label] {
 					prev.LabelEventIDs[label] = id
 				}
 			}
+		}
+		if p.events["issue_comment"] && item.Comments > 0 {
+			p.seedComments(ctx, repo, item.Number, &prev.LastCommentID, &prev.CommentPage)
 		}
 		return save()
 	}
@@ -621,49 +631,125 @@ func (p *githubPoller) handleIssue(ctx context.Context, repo string, item ghSear
 		Labels: item.Labels,
 	}
 	subject := fmt.Sprintf("github:%s#%d", repo, item.Number)
-
-	if !exists {
-		ev := event.New("github.issue.opened", subject, ghIt.IssueFields())
-		if err := p.emit(ctx, repo, "poll:issue:opened:"+key, ev, item.User.Login); err != nil {
-			return err
-		}
-	}
-
-	hasNewLabel := false
-	for _, label := range labels {
-		if !slices.Contains(prev.Labels, label) {
-			hasNewLabel = true
-			break
-		}
-	}
 	updatedChanged := item.UpdatedAt != "" && item.UpdatedAt != prev.UpdatedAt
-	if len(labels) > 0 && (hasNewLabel || updatedChanged) {
-		eventsByLabel := p.labelEvents(ctx, repo, item.Number)
-		for _, label := range labels {
-			info := eventsByLabel[label]
-			newlyAdded := !slices.Contains(prev.Labels, label)
-			relabeled := info.eventID > 0 && info.eventID > prev.LabelEventIDs[label]
-			if !newlyAdded && !relabeled {
-				continue
-			}
-			fields := ghIt.IssueFields()
-			fields["label"] = label
-			actor := info.actor
-			if actor == "" {
-				actor = item.User.Login
-			}
-			deliveryID := "poll:issue:labeled:" + key + ":" + label
-			if info.eventID > 0 {
-				deliveryID = fmt.Sprintf("%s:%d", deliveryID, info.eventID)
-				prev.LabelEventIDs[label] = info.eventID
-			}
-			ev := event.New("github.issue.labeled", subject, fields)
-			if err := p.emit(ctx, repo, deliveryID, ev, actor); err != nil {
+
+	if p.events["issues"] {
+		if !exists {
+			ev := event.New("github.issue.opened", subject, ghIt.IssueFields())
+			if err := p.emit(ctx, repo, "poll:issue:opened:"+key, ev, item.User.Login); err != nil {
 				return err
 			}
 		}
+
+		hasNewLabel := false
+		for _, label := range labels {
+			if !slices.Contains(prev.Labels, label) {
+				hasNewLabel = true
+				break
+			}
+		}
+		if len(labels) > 0 && (hasNewLabel || updatedChanged) {
+			eventsByLabel := p.labelEvents(ctx, repo, item.Number)
+			for _, label := range labels {
+				info := eventsByLabel[label]
+				newlyAdded := !slices.Contains(prev.Labels, label)
+				relabeled := info.eventID > 0 && info.eventID > prev.LabelEventIDs[label]
+				if !newlyAdded && !relabeled {
+					continue
+				}
+				fields := ghIt.IssueFields()
+				fields["label"] = label
+				actor := info.actor
+				if actor == "" {
+					actor = item.User.Login
+				}
+				deliveryID := "poll:issue:labeled:" + key + ":" + label
+				if info.eventID > 0 {
+					deliveryID = fmt.Sprintf("%s:%d", deliveryID, info.eventID)
+					prev.LabelEventIDs[label] = info.eventID
+				}
+				ev := event.New("github.issue.labeled", subject, fields)
+				if err := p.emit(ctx, repo, deliveryID, ev, actor); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	if p.events["issue_comment"] && (item.Comments > 0 || prev.LastCommentID > 0) && (!exists || updatedChanged || item.UpdatedAt == "") {
+		if err := p.pollIssueComments(ctx, repo, ghIt, &prev); err != nil {
+			return err
+		}
 	}
 	return save()
+}
+
+const (
+	pollPageSize = 100
+	pollMaxPages = 20
+)
+
+func pagedPath(base string, page int) string {
+	if page <= 1 {
+		return fmt.Sprintf("%s?per_page=%d", base, pollPageSize)
+	}
+	return fmt.Sprintf("%s?per_page=%d&page=%d", base, pollPageSize, page)
+}
+
+func (p *githubPoller) seedComments(ctx context.Context, repo string, number int, lastID *int64, lastPage *int) {
+	base := fmt.Sprintf("/repos/%s/issues/%d/comments", repo, number)
+	page := max(1, *lastPage)
+	for ; page <= pollMaxPages; page++ {
+		var comments []ghCommentItem
+		if err := p.api.get(ctx, pagedPath(base, page), &comments); err != nil {
+			return
+		}
+		for _, c := range comments {
+			if c.ID > *lastID {
+				*lastID = c.ID
+			}
+		}
+		*lastPage = page
+		if len(comments) < pollPageSize {
+			return
+		}
+	}
+}
+
+func (p *githubPoller) pollIssueComments(ctx context.Context, repo string, item ghsource.Item, snap *issueSnapshot) error {
+	base := fmt.Sprintf("/repos/%s/issues/%d/comments", repo, item.Number)
+	subject := fmt.Sprintf("github:%s#%d", repo, item.Number)
+	page := max(1, snap.CommentPage)
+	for ; page <= pollMaxPages; page++ {
+		var comments []ghCommentItem
+		modified, err := p.getConditional(ctx, pagedPath(base, page), &comments)
+		if err != nil {
+			return err
+		}
+		if !modified {
+			return nil
+		}
+		for _, c := range comments {
+			if c.ID <= snap.LastCommentID {
+				continue
+			}
+			fields := item.IssueFields()
+			fields["comment"] = event.Data{"author": c.User.Login, "body": c.Body}
+			ev := event.New("github.issue.comment", subject, fields)
+			id := fmt.Sprintf("poll:issue:comment:%s#%d:%d", repo, item.Number, c.ID)
+			if err := p.emit(ctx, repo, id, ev, c.User.Login); err != nil {
+				return err
+			}
+			if c.ID > snap.LastCommentID {
+				snap.LastCommentID = c.ID
+			}
+		}
+		snap.CommentPage = page
+		if len(comments) < pollPageSize {
+			return nil
+		}
+	}
+	return nil
 }
 
 func (p *githubPoller) labelEvents(ctx context.Context, repo string, number int) map[string]labelEventInfo {
@@ -747,24 +833,25 @@ func (p *githubPoller) handleDiscoveredPR(ctx context.Context, repo string, numb
 
 func (p *githubPoller) seedPRSubresources(ctx context.Context, snap *prSnapshot) {
 	if p.events["pull_request_review"] {
-		var reviews []ghReviewItem
-		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", snap.Repo, snap.Number), &reviews); err == nil {
+		base := fmt.Sprintf("/repos/%s/pulls/%d/reviews", snap.Repo, snap.Number)
+		for page := max(1, snap.ReviewPage); page <= pollMaxPages; page++ {
+			var reviews []ghReviewItem
+			if err := p.api.get(ctx, pagedPath(base, page), &reviews); err != nil {
+				break
+			}
 			for _, r := range reviews {
 				if r.ID > snap.LastReviewID {
 					snap.LastReviewID = r.ID
 				}
 			}
+			snap.ReviewPage = page
+			if len(reviews) < pollPageSize {
+				break
+			}
 		}
 	}
 	if p.events["issue_comment"] {
-		var comments []ghCommentItem
-		if err := p.api.get(ctx, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", snap.Repo, snap.Number), &comments); err == nil {
-			for _, c := range comments {
-				if c.ID > snap.LastCommentID {
-					snap.LastCommentID = c.ID
-				}
-			}
-		}
+		p.seedComments(ctx, snap.Repo, snap.Number, &snap.LastCommentID, &snap.CommentPage)
 	}
 	if p.events["check_suite"] && snap.HeadSHA != "" {
 		var runs ghCheckRunsResponse
@@ -919,69 +1006,87 @@ func copyData(src event.Data) event.Data {
 }
 
 func (p *githubPoller) pollPRReviews(ctx context.Context, snap *prSnapshot, getPR func() (event.Data, error)) error {
-	path := fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", snap.Repo, snap.Number)
-	var reviews []ghReviewItem
-	modified, err := p.getConditional(ctx, path, &reviews)
-	if err != nil || !modified {
-		return err
-	}
+	base := fmt.Sprintf("/repos/%s/pulls/%d/reviews", snap.Repo, snap.Number)
 	subject := fmt.Sprintf("github:%s#%d", snap.Repo, snap.Number)
-	for _, r := range reviews {
-		if r.ID <= snap.LastReviewID || strings.EqualFold(r.State, "PENDING") {
-			continue
-		}
-		base, err := getPR()
+	for page := max(1, snap.ReviewPage); page <= pollMaxPages; page++ {
+		var reviews []ghReviewItem
+		modified, err := p.getConditional(ctx, pagedPath(base, page), &reviews)
 		if err != nil {
 			return err
 		}
-		comments, err := ghsource.ReviewComments(ctx, snap.Repo, snap.Number, r.ID, p.api.get)
-		if err != nil {
-			return err
+		if !modified {
+			return nil
 		}
-		fields := copyData(base)
-		fields["review"] = event.Data{
-			"author":   r.User.Login,
-			"body":     r.Body,
-			"state":    strings.ToLower(r.State),
-			"comments": comments,
+		for _, r := range reviews {
+			if r.ID <= snap.LastReviewID || strings.EqualFold(r.State, "PENDING") {
+				continue
+			}
+			prData, err := getPR()
+			if err != nil {
+				return err
+			}
+			comments, err := ghsource.ReviewComments(ctx, snap.Repo, snap.Number, r.ID, p.api.get)
+			if err != nil {
+				return err
+			}
+			fields := copyData(prData)
+			fields["review"] = event.Data{
+				"author":   r.User.Login,
+				"body":     r.Body,
+				"state":    strings.ToLower(r.State),
+				"comments": comments,
+			}
+			ev := event.New("github.pull_request.review", subject, fields)
+			id := fmt.Sprintf("poll:review:%s#%d:%d", snap.Repo, snap.Number, r.ID)
+			if err := p.emit(ctx, snap.Repo, id, ev, r.User.Login); err != nil {
+				return err
+			}
+			if r.ID > snap.LastReviewID {
+				snap.LastReviewID = r.ID
+			}
 		}
-		ev := event.New("github.pull_request.review", subject, fields)
-		id := fmt.Sprintf("poll:review:%s#%d:%d", snap.Repo, snap.Number, r.ID)
-		if err := p.emit(ctx, snap.Repo, id, ev, r.User.Login); err != nil {
-			return err
-		}
-		if r.ID > snap.LastReviewID {
-			snap.LastReviewID = r.ID
+		snap.ReviewPage = page
+		if len(reviews) < pollPageSize {
+			return nil
 		}
 	}
 	return nil
 }
 
 func (p *githubPoller) pollPRComments(ctx context.Context, snap *prSnapshot, getPR func() (event.Data, error)) error {
-	path := fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", snap.Repo, snap.Number)
-	var comments []ghCommentItem
-	modified, err := p.getConditional(ctx, path, &comments)
-	if err != nil || !modified {
-		return err
-	}
+	base := fmt.Sprintf("/repos/%s/issues/%d/comments", snap.Repo, snap.Number)
 	subject := fmt.Sprintf("github:%s#%d", snap.Repo, snap.Number)
-	for _, c := range comments {
-		if c.ID <= snap.LastCommentID {
-			continue
-		}
-		base, err := getPR()
+	for page := max(1, snap.CommentPage); page <= pollMaxPages; page++ {
+		var comments []ghCommentItem
+		modified, err := p.getConditional(ctx, pagedPath(base, page), &comments)
 		if err != nil {
 			return err
 		}
-		fields := copyData(base)
-		fields["comment"] = event.Data{"author": c.User.Login, "body": c.Body}
-		ev := event.New("github.pull_request.comment", subject, fields)
-		id := fmt.Sprintf("poll:comment:%s#%d:%d", snap.Repo, snap.Number, c.ID)
-		if err := p.emit(ctx, snap.Repo, id, ev, c.User.Login); err != nil {
-			return err
+		if !modified {
+			return nil
 		}
-		if c.ID > snap.LastCommentID {
-			snap.LastCommentID = c.ID
+		for _, c := range comments {
+			if c.ID <= snap.LastCommentID {
+				continue
+			}
+			prData, err := getPR()
+			if err != nil {
+				return err
+			}
+			fields := copyData(prData)
+			fields["comment"] = event.Data{"author": c.User.Login, "body": c.Body}
+			ev := event.New("github.pull_request.comment", subject, fields)
+			id := fmt.Sprintf("poll:comment:%s#%d:%d", snap.Repo, snap.Number, c.ID)
+			if err := p.emit(ctx, snap.Repo, id, ev, c.User.Login); err != nil {
+				return err
+			}
+			if c.ID > snap.LastCommentID {
+				snap.LastCommentID = c.ID
+			}
+		}
+		snap.CommentPage = page
+		if len(comments) < pollPageSize {
+			return nil
 		}
 	}
 	return nil

@@ -19,7 +19,10 @@ import (
 	"github.com/Aether-Runtime/wireway/internal/trigger"
 )
 
-const maxChainDepth = 8
+const (
+	maxChainDepth  = 8
+	maxBatchEvents = 100
+)
 
 var namespace = uuid.MustParse("0d8a6c5e-7b1f-4c3a-9e2d-5f4b3a2c1d0e")
 
@@ -57,6 +60,7 @@ func (d *Daemon) prepare(t trigger.Trigger, e event.Event, raw []byte) (run.Job,
 			j.Thread = uuid.NewString()
 			return j, err.Error()
 		}
+		j.ThreadKey = key
 		j.Thread = keyedThread(key)
 	}
 	ctx.Thread = j.Thread
@@ -111,7 +115,7 @@ func (d *Daemon) matchTriggers(e event.Event, raw []byte, order int64) {
 			continue
 		}
 		job, reason := d.prepare(spec, e, raw)
-		d.enqueue(&job, order, reason)
+		d.enqueueTrigger(&job, spec, order, reason)
 		d.checkedForDispatch[job.ID] = true
 	}
 }
@@ -124,28 +128,133 @@ func badDirDetail(dir string, roots []string) string {
 	return fmt.Sprintf("%s is outside configured roots (%s)", dir, strings.Join(roots, ", "))
 }
 
-func (d *Daemon) enqueue(j *run.Job, order int64, reason string) {
-	j.ID = event.ID("run")
-	j.Created = time.Now().UTC()
-	j.Status = "queued"
+func (d *Daemon) resolveJob(j *run.Job, reason string) (string, string) {
 	if j.Depth > maxChainDepth {
 		reason = "chain_too_deep"
 	}
-	var detail string
-	if reason == "" {
-		dir, root, err := render.Resolve(j.Dir, d.cfg.Roots)
-		if err != nil {
-			reason = "bad_dir"
-			detail = badDirDetail(j.Dir, d.cfg.Roots)
-		} else {
-			j.Dir = dir
-			j.Root = root
+	if reason != "" {
+		return reason, ""
+	}
+	dir, root, err := render.Resolve(j.Dir, d.cfg.Roots)
+	if err != nil {
+		return "bad_dir", badDirDetail(j.Dir, d.cfg.Roots)
+	}
+	j.Dir = dir
+	j.Root = root
+	return "", ""
+}
+
+func (d *Daemon) enqueueTrigger(j *run.Job, spec trigger.Trigger, order int64, reason string) {
+	reason, detail := d.resolveJob(j, reason)
+	if reason != "" {
+		d.enqueueRefused(j, order, reason, detail)
+		return
+	}
+	thread, _ := d.db.Thread(j.Thread)
+	if thread.Status == "closed" {
+		d.enqueueRefused(j, order, "thread_closed", "thread "+j.Thread+" is closed (reopen with wireway threads reopen)")
+		return
+	}
+	if spec.Limits.Turns > 0 && thread.Turn >= spec.Limits.Turns {
+		d.enqueueRefused(j, order, "turn_limit", fmt.Sprintf("thread reached limit of %d turns", spec.Limits.Turns))
+		return
+	}
+	now := time.Now().UTC()
+	debounce := spec.DebounceDuration()
+	var readyAt time.Time
+	if debounce > 0 {
+		readyAt = now.Add(debounce)
+	}
+	if spec.OnBusy == "cancel" {
+		for _, active := range d.active {
+			if active.thread == j.Thread {
+				active.cancel()
+			}
 		}
 	}
-	d.db.Put(*j, order)
-	if reason != "" {
-		d.finish(j, run.RefuseDetail(reason, detail))
+	if d.coalesceQueued(j, spec, now, readyAt) {
+		d.db.RecordThread(j.Thread, j.ThreadKey, j.Dir, j.Trigger, j.ID)
+		if !readyAt.IsZero() {
+			d.scheduleDispatch(readyAt)
+		}
+		return
 	}
+	j.ID = event.ID("run")
+	j.Created = now
+	j.ReadyAt = readyAt
+	j.Status = "queued"
+	d.db.Put(*j, order)
+	d.db.RecordThread(j.Thread, j.ThreadKey, j.Dir, j.Trigger, j.ID)
+	if !readyAt.IsZero() {
+		d.scheduleDispatch(readyAt)
+	}
+}
+
+func (d *Daemon) coalesceQueued(j *run.Job, spec trigger.Trigger, now, readyAt time.Time) bool {
+	if j.Trigger == "" {
+		return false
+	}
+	coalesceAny := spec.OnBusy == "coalesce" || spec.OnBusy == "cancel"
+	coalesceDebouncing := spec.DebounceDuration() > 0
+	if !coalesceAny && !coalesceDebouncing {
+		return false
+	}
+	queued := d.db.Queued()
+	for i := len(queued) - 1; i >= 0; i-- {
+		existing := queued[i]
+		if existing.Thread != j.Thread || existing.Trigger != j.Trigger || existing.Sub != "" {
+			continue
+		}
+		if !coalesceAny && (existing.ReadyAt.IsZero() || !now.Before(existing.ReadyAt)) {
+			continue
+		}
+		if len(existing.Causes) == 0 && existing.Cause != "" {
+			existing.Causes = []string{existing.Cause}
+			existing.Batch = [][]byte{existing.Input}
+		}
+		existing.Causes = append(existing.Causes, j.Cause)
+		existing.Batch = append(existing.Batch, j.Input)
+		if len(existing.Causes) > maxBatchEvents {
+			existing.Causes = existing.Causes[len(existing.Causes)-maxBatchEvents:]
+			existing.Batch = existing.Batch[len(existing.Batch)-maxBatchEvents:]
+		}
+		existing.Cause = j.Cause
+		existing.Input = j.Input
+		existing.Dir = j.Dir
+		existing.Root = j.Root
+		existing.Default = j.Default
+		existing.Spec = j.Spec
+		existing.Depth = j.Depth
+		existing.Created = now
+		existing.ReadyAt = readyAt
+		if j.ThreadKey != "" {
+			existing.ThreadKey = j.ThreadKey
+		}
+		d.db.Put(existing, 0)
+		*j = existing
+		return true
+	}
+	return false
+}
+
+func (d *Daemon) enqueueRefused(j *run.Job, order int64, reason, detail string) {
+	j.ID = event.ID("run")
+	j.Created = time.Now().UTC()
+	j.Status = "queued"
+	d.db.Put(*j, order)
+	d.finish(j, run.RefuseDetail(reason, detail))
+}
+
+func (d *Daemon) enqueue(j *run.Job, order int64, reason string) {
+	reason, detail := d.resolveJob(j, reason)
+	if reason != "" {
+		d.enqueueRefused(j, order, reason, detail)
+		return
+	}
+	j.ID = event.ID("run")
+	j.Created = time.Now().UTC()
+	j.Status = "queued"
+	d.db.Put(*j, order)
 }
 
 func (d *Daemon) finish(j *run.Job, result run.Result) {

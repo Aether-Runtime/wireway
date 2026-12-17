@@ -52,6 +52,7 @@ func (v *validator) validate(spec Trigger, fields map[string]any) {
 	v.clock = spec.Schedule
 	v.schedule(spec, fields)
 	v.limit(spec.Limits, fields)
+	v.busyPolicy(spec, fields)
 	for key, condition := range spec.Match {
 		if err := match.Validate(condition); err != nil {
 			v.report("match", key+": "+err.Error())
@@ -76,7 +77,7 @@ func (v *validator) keys(fields map[string]any) {
 			if value == "" {
 				v.report(key, "empty "+key)
 			}
-		case "on", "match", "schedule", "limits", "run", "requires":
+		case "on", "match", "schedule", "limits", "run", "requires", "on_busy", "debounce":
 		case "name":
 			if !v.multi && !v.skipUnknownKeys {
 				v.report(key, "unknown key "+key)
@@ -134,11 +135,26 @@ func (v *validator) schedule(spec Trigger, fields map[string]any) {
 
 func (v *validator) limit(limits Limits, fields map[string]any) {
 	raw, _ := fields["limits"].(map[string]any)
-	if _, set := raw["time"]; !set {
-		return
-	}
-	if !ValidDuration(limits.Time) {
+	if _, set := raw["time"]; set && !ValidDuration(limits.Time) {
 		v.report("limits", "invalid time limit")
+	}
+	if _, set := raw["turns"]; set && limits.Turns <= 0 {
+		v.report("limits", "invalid turn limit")
+	}
+}
+
+func (v *validator) busyPolicy(spec Trigger, fields map[string]any) {
+	if _, set := fields["on_busy"]; set {
+		switch spec.OnBusy {
+		case "queue", "cancel", "coalesce":
+		default:
+			v.report("on_busy", "invalid on_busy (expected queue, cancel, or coalesce)")
+		}
+	}
+	if _, set := fields["debounce"]; set {
+		if !ValidDuration(spec.Debounce) {
+			v.report("debounce", "invalid debounce duration")
+		}
 	}
 }
 
@@ -173,7 +189,7 @@ func (v *validator) placeholders(key, src string) {
 
 func isNegated(condition any) bool {
 	m, ok := condition.(map[string]any)
-	if !ok {
+	if !ok || len(m) != 1 {
 		return false
 	}
 	_, hasNot := m["not"]

@@ -35,6 +35,11 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	_, err = db.Exec(`INSERT OR IGNORE INTO threads(id, turn) SELECT thread, turn FROM turns`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	if path != ":memory:" {
 		_ = os.Chmod(path, 0600)
 	}
@@ -208,8 +213,10 @@ func (s *Store) Put(j run.Job, order int64) {
 func (s *Store) Last() int64 { return Decode[int64](s.one("SELECT COALESCE(MAX(seq),0) FROM events")) }
 
 func (s *Store) NextTurn(t string) int {
-	s.exec("INSERT INTO turns VALUES(?,1) ON CONFLICT(thread) DO UPDATE SET turn=turn+1", t)
-	return Decode[int](s.one("SELECT turn FROM turns WHERE thread=?", t))
+	now := time.Now().UTC().UnixNano()
+	s.exec(`INSERT INTO threads(id, turn, updated) VALUES(?, 1, ?)
+		ON CONFLICT(id) DO UPDATE SET turn = turn + 1, updated = excluded.updated`, t, now)
+	return Decode[int](s.one("SELECT turn FROM threads WHERE id=?", t))
 }
 
 func (s *Store) Expire() []string {

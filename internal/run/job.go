@@ -3,6 +3,7 @@ package run
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Aether-Runtime/wireway/event"
@@ -39,25 +40,29 @@ func RefuseDetail(reason, detail string) Result {
 }
 
 type Job struct {
-	ID      string          `json:"id"`
-	Thread  string          `json:"thread"`
-	Turn    int             `json:"turn"`
-	Dir     string          `json:"dir"`
-	Root    string          `json:"root,omitempty"`
-	Default bool            `json:"default,omitempty"`
-	Trigger string          `json:"trigger,omitempty"`
-	Sub     string          `json:"subscription,omitempty"`
-	Cause   string          `json:"cause"`
-	Depth   int             `json:"depth"`
-	Created time.Time       `json:"created,omitzero"`
-	Start   time.Time       `json:"started,omitzero"`
-	End     time.Time       `json:"ended,omitzero"`
-	Cursor  int64           `json:"cursor"`
-	Spec    trigger.Trigger `json:"spec"`
-	Args    []string        `json:"args,omitempty"`
-	Input   []byte          `json:"event,omitempty"`
-	Term    string          `json:"term,omitempty"`
-	PID     int             `json:"pid,omitempty"`
+	ID        string          `json:"id"`
+	Thread    string          `json:"thread"`
+	ThreadKey string          `json:"thread_key,omitempty"`
+	Turn      int             `json:"turn"`
+	Dir       string          `json:"dir"`
+	Root      string          `json:"root,omitempty"`
+	Default   bool            `json:"default,omitempty"`
+	Trigger   string          `json:"trigger,omitempty"`
+	Sub       string          `json:"subscription,omitempty"`
+	Cause     string          `json:"cause"`
+	Causes    []string        `json:"causes,omitempty"`
+	Depth     int             `json:"depth"`
+	Created   time.Time       `json:"created,omitzero"`
+	ReadyAt   time.Time       `json:"ready_at,omitzero"`
+	Start     time.Time       `json:"started,omitzero"`
+	End       time.Time       `json:"ended,omitzero"`
+	Cursor    int64           `json:"cursor"`
+	Spec      trigger.Trigger `json:"spec"`
+	Args      []string        `json:"args,omitempty"`
+	Input     []byte          `json:"event,omitempty"`
+	Batch     [][]byte        `json:"batch,omitempty"`
+	Term      string          `json:"term,omitempty"`
+	PID       int             `json:"pid,omitempty"`
 	Result
 }
 
@@ -100,6 +105,10 @@ func (j Job) Environment(c config.Config, secrets map[string]string) []string {
 	if e := j.Event(); e.ID != "" {
 		env["WIREWAY_EVENT_ID"] = e.ID
 		env["WIREWAY_SUBJECT"] = e.Subject
+	}
+	if len(j.Batch) > 1 {
+		env["WIREWAY_BATCH_COUNT"] = fmt.Sprint(len(j.Batch))
+		env["WIREWAY_EVENTS_FILE"] = filepath.Join(config.State(), "runs", j.ID, "events.jsonl")
 	}
 	for _, req := range j.Spec.Requires {
 		if k := req["secret"]; k != "" {

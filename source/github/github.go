@@ -247,8 +247,13 @@ func (d delivery) failedCheck(number int) event.Event {
 }
 
 func comment(ctx context.Context, d delivery, fetch Fetcher) (event.Event, error) {
-	if d.Action != "created" || d.Issue.PullRequest == nil {
+	if d.Action != "created" {
 		return event.Event{}, nil
+	}
+	if d.Issue.PullRequest == nil {
+		fields := d.Issue.IssueFields()
+		fields["comment"] = event.Data{"author": d.Comment.User.Login, "body": d.Comment.Body}
+		return d.numberedEvent("issue.comment", d.Issue.Number, fields), nil
 	}
 	var fields event.Data
 	if fetch != nil {

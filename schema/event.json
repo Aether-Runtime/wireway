@@ -1202,6 +1202,111 @@
           "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
         },
         "type": {
+          "const": "github.issue.comment"
+        },
+        "source": {
+          "const": "github"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "self": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "self"
+          ],
+          "additionalProperties": false
+        },
+        "subject": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "comment": {
+              "type": "object",
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "body",
+                "author"
+              ],
+              "additionalProperties": false
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "body",
+            "author",
+            "labels",
+            "comment",
+            "repo"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "source",
+        "at",
+        "actor",
+        "subject",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "type": {
           "const": "linear.issue.created"
         },
         "source": {

@@ -221,3 +221,52 @@ run = "true"
 		t.Fatalf("unexpected errors for webhook match: %v", issues)
 	}
 }
+
+func TestOnBusyDebounceAndCompoundMatchers(t *testing.T) {
+	doc := `
+[defaults]
+match = { repo = "acme/web" }
+on_busy = "coalesce"
+debounce = "15s"
+
+[[trigger]]
+name = "pr-chat"
+on = ["github.pull_request.comment", "github.issue.comment"]
+match = { "comment.body" = { contains = "@claude", not = { contains = "<!-- wireway -->" } } }
+on_busy = "cancel"
+thread = "{repo}#{number}"
+run = "echo {comment.body}"
+
+[[trigger]]
+name = "re-review"
+on = "github.pull_request.updated"
+thread = "{repo}:review-{number}"
+run = "echo {head.sha}"
+`
+	specs, issues := ParseAll("chat.toml", []byte(doc))
+	if len(issues) > 0 {
+		t.Fatalf("unexpected issues: %v", issues)
+	}
+	if len(specs) != 2 {
+		t.Fatalf("expected 2 specs, got %d", len(specs))
+	}
+	if specs[0].OnBusy != "cancel" || specs[0].Debounce != "15s" {
+		t.Fatalf("unexpected spec[0]: %+v", specs[0])
+	}
+	if specs[1].OnBusy != "coalesce" || specs[1].Debounce != "15s" {
+		t.Fatalf("defaults not inherited on spec[1]: %+v", specs[1])
+	}
+
+	bad := `
+on = "github.pull_request.comment"
+on_busy = "drop"
+debounce = "0s"
+limits = { turns = 0 }
+match = { bogus = { contains = "x", not = { contains = "y" } } }
+run = "true"
+`
+	_, badIssues := ParseAll("bad_busy.toml", []byte(bad))
+	if len(badIssues) < 4 {
+		t.Fatalf("expected 4 validation errors (on_busy, debounce, turns, unknown match field), got %v", badIssues)
+	}
+}

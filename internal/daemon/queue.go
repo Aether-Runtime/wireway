@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -30,11 +31,16 @@ func (d *Daemon) dispatch() {
 		busy[active.thread] = true
 	}
 	needed := d.waitingFor.threads()
+	now := time.Now().UTC()
 	for _, job := range d.db.Queued() {
 		if d.runnableCount() >= d.cfg.Max {
 			return
 		}
 		if busy[job.Thread] {
+			continue
+		}
+		if !job.ReadyAt.IsZero() && now.Before(job.ReadyAt) {
+			busy[job.Thread] = true
 			continue
 		}
 		if len(d.active) >= d.cfg.Max && !needed[job.Thread] {
@@ -45,6 +51,25 @@ func (d *Daemon) dispatch() {
 			busy[job.Thread] = true
 		}
 	}
+}
+
+func (d *Daemon) scheduleDispatch(at time.Time) {
+	delay := time.Until(at)
+	if delay <= 0 {
+		return
+	}
+	d.tasks.Go(func() {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-d.ctx.Done():
+			return
+		case <-timer.C:
+		}
+		d.mu.Lock()
+		d.dispatch()
+		d.mu.Unlock()
+	})
 }
 
 func (d *Daemon) canStart(job *run.Job) bool {
@@ -61,6 +86,21 @@ func (d *Daemon) canStart(job *run.Job) bool {
 			d.finish(job, run.Refuse("trigger_red"))
 		})
 		return false
+	}
+	if job.Trigger != "" {
+		thread, _ := d.db.Thread(job.Thread)
+		if thread.Status == "closed" {
+			d.db.Atomic(func() {
+				d.finish(job, run.RefuseDetail("thread_closed", "thread "+job.Thread+" is closed (reopen with wireway threads reopen)"))
+			})
+			return false
+		}
+		if job.Spec.Limits.Turns > 0 && thread.Turn >= job.Spec.Limits.Turns {
+			d.db.Atomic(func() {
+				d.finish(job, run.RefuseDetail("turn_limit", fmt.Sprintf("thread reached limit of %d turns", job.Spec.Limits.Turns)))
+			})
+			return false
+		}
 	}
 	return true
 }
@@ -89,6 +129,7 @@ func (d *Daemon) start(job run.Job) {
 		job.Cursor = d.db.Last()
 		job.Status = "running"
 		job.Turn = d.db.NextTurn(job.Thread)
+		d.db.RecordThread(job.Thread, job.ThreadKey, job.Dir, job.Trigger, job.ID)
 		d.db.Put(job, 0)
 	})
 	cfg, secrets, input := d.cfg, d.secrets, d.stdin[job.ID]
@@ -108,6 +149,16 @@ func (d *Daemon) start(job run.Job) {
 func (d *Daemon) execute(ctx context.Context, job run.Job, cfg config.Config, secrets map[string]string, input *os.File) run.Result {
 	if err := os.MkdirAll(filepath.Dir(output(job.ID, "stdout")), 0700); err != nil {
 		return run.Refuse("output_error")
+	}
+	if len(job.Batch) > 1 {
+		var buf bytes.Buffer
+		for _, item := range job.Batch {
+			buf.Write(bytes.TrimSpace(item))
+			buf.WriteByte('\n')
+		}
+		if err := os.WriteFile(output(job.ID, "events.jsonl"), buf.Bytes(), 0600); err != nil {
+			return run.Refuse("output_error")
+		}
 	}
 	stdout, err := os.OpenFile(output(job.ID, "stdout"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {

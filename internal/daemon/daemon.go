@@ -162,6 +162,11 @@ func (d *Daemon) restore() error {
 		d.schedules(time.Now())
 	})
 	d.dispatch()
+	for _, job := range d.db.Queued() {
+		if !job.ReadyAt.IsZero() {
+			d.scheduleDispatch(job.ReadyAt)
+		}
+	}
 	return nil
 }
 

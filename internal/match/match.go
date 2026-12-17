@@ -81,20 +81,45 @@ func Validate(condition any) error {
 }
 
 func validateOperator(operator map[string]any) error {
-	if len(operator) != 1 {
-		return fmt.Errorf("expected one matching operator")
+	if len(operator) == 0 {
+		return fmt.Errorf("empty matching operator")
 	}
-	if operator["is"] == "me" {
-		return nil
+	for key, val := range operator {
+		switch key {
+		case "is":
+			if val != "me" {
+				return fmt.Errorf("invalid condition %v", operator)
+			}
+		case "not":
+			if err := Validate(val); err != nil {
+				return err
+			}
+		case "glob":
+			glob, ok := val.(string)
+			if !ok {
+				return fmt.Errorf("invalid condition %v", operator)
+			}
+			if _, err := path.Match(glob, ""); err != nil {
+				return err
+			}
+		case "contains", "prefix":
+			s, ok := val.(string)
+			if !ok || s == "" {
+				return fmt.Errorf("%s requires a non-empty string", key)
+			}
+		case "regex":
+			pattern, ok := val.(string)
+			if !ok || pattern == "" {
+				return fmt.Errorf("regex requires a non-empty string")
+			}
+			if _, err := regexp.Compile(pattern); err != nil {
+				return fmt.Errorf("invalid regex: %w", err)
+			}
+		default:
+			return fmt.Errorf("invalid condition %v", operator)
+		}
 	}
-	if inner, ok := operator["not"]; ok {
-		return Validate(inner)
-	}
-	if glob, ok := operator["glob"].(string); ok {
-		_, err := path.Match(glob, "")
-		return err
-	}
-	return fmt.Errorf("invalid condition %v", operator)
+	return nil
 }
 
 func holds(field, condition any, identity string) bool {
@@ -104,6 +129,14 @@ func holds(field, condition any, identity string) bool {
 			return holds(field, option, identity)
 		})
 	case map[string]any:
+		if len(value) > 1 {
+			for k, v := range value {
+				if !holds(field, map[string]any{k: v}, identity) {
+					return false
+				}
+			}
+			return true
+		}
 		if inner, ok := value["not"]; ok {
 			return !holds(field, inner, identity)
 		}
@@ -124,13 +157,25 @@ func matchesScalar(field, condition any) bool {
 		return false
 	}
 	if operator, ok := condition.(map[string]any); ok {
-		pattern, isPattern := operator["glob"].(string)
 		text, isString := field.(string)
-		if !isPattern || !isString {
+		if !isString {
 			return false
 		}
-		matched, _ := path.Match(pattern, text)
-		return matched
+		if pattern, ok := operator["glob"].(string); ok {
+			matched, _ := path.Match(pattern, text)
+			return matched
+		}
+		if sub, ok := operator["contains"].(string); ok {
+			return strings.Contains(text, sub)
+		}
+		if pref, ok := operator["prefix"].(string); ok {
+			return strings.HasPrefix(text, pref)
+		}
+		if pattern, ok := operator["regex"].(string); ok {
+			matched, _ := regexp.MatchString(pattern, text)
+			return matched
+		}
+		return false
 	}
 	switch condition.(type) {
 	case int, int64, float64, json.Number:

@@ -13,7 +13,7 @@ func (d *Daemon) manual(req *Request, stdin io.Reader) Frame {
 	}
 	parent := d.db.Job(req.Parent)
 	job := run.Job{
-		Args: req.Args, Thread: Thread(req.Thread), Dir: req.Dir,
+		Args: req.Args, Thread: Thread(req.Thread), ThreadKey: req.Thread, Dir: req.Dir,
 		Cause: "manual", Term: req.Term,
 	}
 	job.Spec.Ensure = req.Ensure

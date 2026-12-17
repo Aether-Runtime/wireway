@@ -74,7 +74,7 @@ func abs(s string) string {
 }
 
 var knownCommands = []string{
-	"check", "add", "triggers", "run", "runs", "on", "subs", "status",
+	"check", "add", "triggers", "run", "runs", "threads", "on", "subs", "status",
 	"events", "daemon", "serve", "login", "connect", "hook", "token",
 }
 
@@ -83,6 +83,7 @@ func knownCommand(name string) bool { return slices.Contains(knownCommands, name
 var allowedFlags = map[string][]string{
 	"run":      {"dir", "thread", "detach", "ensure"},
 	"runs":     {"active", "count", "dir", "trigger", "since"},
+	"threads":  {"active"},
 	"on":       {"match", "once", "until", "since", "dir", "thread", "secret", "time"},
 	"events":   {"on", "follow"},
 	"triggers": {"event"},
@@ -123,6 +124,16 @@ func (o options) request(command string, args []string) (daemon.Request, error) 
 		req.Count = o.has("count")
 		req.Trigger = o.get("trigger")
 		return action(req, args, "wait", "cancel", "log")
+	case "threads":
+		req.Active = o.has("active")
+		if len(args) == 0 {
+			return req, nil
+		}
+		if len(args) != 2 || (args[0] != "close" && args[0] != "reopen") {
+			return req, errUsage
+		}
+		req.Op, req.ID = "thread_"+args[0], args[1]
+		return req, nil
 	case "events":
 		req.On = o.get("on")
 		req.Follow = o.has("follow")

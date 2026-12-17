@@ -341,18 +341,34 @@ func TestPlainGitHubWebhooksAndForkFix(t *testing.T) {
 		"check_suite": {"conclusion": "timed_out", "head_branch": "fix", "head_sha": "aaa", "app": {"name": "GitHub Actions"}, "pull_requests": [{"number": 12}]}
 	}`, http.StatusAccepted)
 
+	// Issue comment on a regular (non-PR) issue emits github.issue.comment.
+	postGH("issue_comment", "d6", `{
+		"action": "created",
+		"sender": {"login": "alex"},
+		"repository": {"id": 99, "full_name": "acme/forked-oss"},
+		"issue": {"number": 42, "title": "Need backoff", "body": "Please add backoff", "user": {"login": "sam"}},
+		"comment": {"body": "@claude thoughts?", "user": {"login": "alex"}}
+	}`, http.StatusAccepted)
+
 	msgs, err := s.db.Read(ctx, 0)
-	if err != nil || len(msgs) != 5 {
-		t.Fatalf("got %d messages (err=%v), want 5", len(msgs), err)
+	if err != nil || len(msgs) != 6 {
+		t.Fatalf("got %d messages (err=%v), want 6", len(msgs), err)
 	}
-	var e1, e2, e3, e4, e5 event.Event
+	var e1, e2, e3, e4, e5, e6 event.Event
 	_ = event.DecodeJSON(msgs[0].Event, &e1)
 	_ = event.DecodeJSON(msgs[1].Event, &e2)
 	_ = event.DecodeJSON(msgs[2].Event, &e3)
 	_ = event.DecodeJSON(msgs[3].Event, &e4)
 	_ = event.DecodeJSON(msgs[4].Event, &e5)
+	_ = event.DecodeJSON(msgs[5].Event, &e6)
 	if e4.Type != "github.check.failed" || e5.Type != "github.check.failed" {
 		t.Fatalf("expected startup_failure and timed_out to emit github.check.failed, got %s and %s", e4.Type, e5.Type)
+	}
+	if e6.Type != "github.issue.comment" || e6.Subject != "github:acme/forked-oss#42" {
+		t.Fatalf("expected github.issue.comment, got %+v", e6)
+	}
+	if commentData, _ := e6.Data["comment"].(event.Data); commentData["body"] != "@claude thoughts?" || commentData["author"] != "alex" {
+		t.Fatalf("unexpected issue comment data: %+v", e6.Data)
 	}
 
 	if e1.Type != "github.pull_request.opened" || e1.Data["head"].(event.Data)["fork"] != false || e1.Data["branch"] != "fix" {

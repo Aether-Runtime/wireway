@@ -43,7 +43,8 @@ func (s Schedule) CronSpec() (cron.Schedule, error) {
 }
 
 type Limits struct {
-	Time string `toml:"time" json:"time,omitempty"`
+	Time  string `toml:"time" json:"time,omitempty"`
+	Turns int    `toml:"turns" json:"turns,omitempty"`
 }
 
 type Trigger struct {
@@ -56,8 +57,21 @@ type Trigger struct {
 	Ensure   string         `toml:"ensure" json:"ensure,omitempty"`
 	Requires []Requirement  `toml:"requires" json:"requires,omitempty"`
 	Thread   string         `toml:"thread" json:"thread,omitempty"`
+	OnBusy   string         `toml:"on_busy" json:"on_busy,omitempty"`
+	Debounce string         `toml:"debounce" json:"debounce,omitempty"`
 	Schedule *Schedule      `toml:"schedule" json:"schedule,omitempty"`
 	Limits   Limits         `toml:"limits" json:"limits,omitzero"`
+}
+
+func (t Trigger) DebounceDuration() time.Duration {
+	if t.Debounce == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(t.Debounce)
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return d
 }
 
 type Problem struct {
@@ -149,6 +163,8 @@ type triggerDefaults struct {
 	Ensure   string         `toml:"ensure"`
 	Requires []Requirement  `toml:"requires"`
 	Thread   string         `toml:"thread"`
+	OnBusy   string         `toml:"on_busy"`
+	Debounce string         `toml:"debounce"`
 	Limits   Limits         `toml:"limits"`
 }
 
@@ -186,6 +202,14 @@ func applyDefaults(spec *Trigger, d *triggerDefaults, itemFields, defaultFields 
 	if _, set := itemFields["thread"]; !set && d.Thread != "" {
 		spec.Thread = d.Thread
 		merged["thread"] = d.Thread
+	}
+	if _, set := itemFields["on_busy"]; !set && defaultFields["on_busy"] != nil {
+		spec.OnBusy = d.OnBusy
+		merged["on_busy"] = defaultFields["on_busy"]
+	}
+	if _, set := itemFields["debounce"]; !set && defaultFields["debounce"] != nil {
+		spec.Debounce = d.Debounce
+		merged["debounce"] = defaultFields["debounce"]
 	}
 	if _, set := itemFields["limits"]; !set && defaultFields["limits"] != nil {
 		spec.Limits = d.Limits

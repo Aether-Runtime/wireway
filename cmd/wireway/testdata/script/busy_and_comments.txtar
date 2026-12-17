@@ -1,0 +1,126 @@
+exec python3 $HARNESS case.py
+-- case.py --
+# 1. Compound text matchers + on_busy = "cancel" on PR comments.
+add(
+    pr + "comment",
+    name="pr-chat",
+    cmd='body={comment.body}; printf "%s\n" "$body"; case "$body" in *slow*) touch slow_started; sleep 30 ;; esac',
+    extra='''thread = "{repo}#{number}"
+on_busy = "cancel"
+match = { "comment.body" = { contains = "@claude", not = { contains = "<!-- wireway -->" } } }
+''',
+)
+
+# 2. on_busy = "coalesce" collapses queued bursts behind a running turn into one run,
+#    preserving every coalesced event in $WIREWAY_EVENTS_FILE + $WIREWAY_BATCH_COUNT.
+add(
+    pr + "updated",
+    name="pr-coalesce",
+    cmd='sha={head.sha}; printf "sha=%s count=%s\n" "$sha" "${WIREWAY_BATCH_COUNT:-1}"; if [ -n "${WIREWAY_EVENTS_FILE:-}" ]; then cp "$WIREWAY_EVENTS_FILE" batch.jsonl; fi; if [ "$sha" = "sha1" ]; then touch coal_started; while ! test -f coal_go; do sleep 0.05; done; fi',
+    extra='''thread = "coalesce:{repo}#{number}"
+on_busy = "coalesce"
+''',
+)
+
+# 3. debounce coalesces rapid bursts into one run after the quiet window,
+#    preserving all debounced comments in $WIREWAY_EVENTS_FILE.
+add(
+    "github.issue.comment",
+    name="issue-debounce",
+    cmd='printf "body=%s count=%s\n" {comment.body} "${WIREWAY_BATCH_COUNT:-1}"; if [ -n "${WIREWAY_EVENTS_FILE:-}" ]; then cp "$WIREWAY_EVENTS_FILE" deb_batch.jsonl; fi',
+    extra='''thread = "issue:{repo}#{number}"
+debounce = "350ms"
+match = { "comment.body" = { prefix = "/ask" } }
+''',
+)
+
+# 4. limits.turns enforces a hard per-thread turn cap.
+add(
+    "github.issue.opened",
+    name="turn-capped",
+    cmd='echo "turn=$WIREWAY_THREAD_TURN"',
+    extra='''thread = "capped:{repo}#{number}"
+limits = { turns = 2 }
+''',
+)
+
+start()
+
+# --- Test 1: cancel + compound matchers ---
+emit(pr + "comment", comment={"author": "alex", "body": "looks good"})
+emit(pr + "comment", comment={"author": "alex", "body": "@claude fixed <!-- wireway -->"})
+emit(pr + "comment", comment={"author": "alex", "body": "@claude slow fix src/main.go"})
+wait(lambda: Path("pr-chat/slow_started").exists())
+emit(pr + "comment", comment={"author": "alex", "body": "@claude stop, use sqlite"})
+wait(lambda: len([j for j in jobs() if j["trigger"] == "pr-chat" and j["status"] in ("done", "failed")]) == 2)
+chat_runs = [j for j in jobs() if j["trigger"] == "pr-chat"]
+assert len(chat_runs) == 2, chat_runs
+assert (chat_runs[0]["status"], chat_runs[0]["exit_code"], chat_runs[0]["detail"]) == ("failed", 143, "canceled"), chat_runs[0]
+assert chat_runs[1]["status"] == "done", chat_runs[1]
+assert output(chat_runs[1]).strip() == "@claude stop, use sqlite", output(chat_runs[1])
+assert chat_runs[0]["thread"] == chat_runs[1]["thread"]
+
+# --- Test 2: on_busy = "coalesce" + lossless WIREWAY_EVENTS_FILE ---
+emit(pr + "updated", head={"ref": "feat/retry", "sha": "sha1", "fork": False})
+wait(lambda: Path("pr-coalesce/coal_started").exists())
+emit(pr + "updated", head={"ref": "feat/retry", "sha": "sha2", "fork": False})
+emit(pr + "updated", head={"ref": "feat/retry", "sha": "sha3", "fork": False})
+emit(pr + "updated", head={"ref": "feat/retry", "sha": "sha4", "fork": False})
+coal_mid = [j for j in jobs() if j["trigger"] == "pr-coalesce"]
+assert len(coal_mid) == 2 and coal_mid[1]["status"] == "queued", coal_mid
+Path("pr-coalesce/coal_go").touch()
+wait(lambda: len([j for j in jobs() if j["trigger"] == "pr-coalesce" and j["status"] == "done"]) == 2)
+coal_runs = [j for j in jobs() if j["trigger"] == "pr-coalesce"]
+assert len(coal_runs) == 2, coal_runs
+assert output(coal_runs[0]).strip() == "sha=sha1 count=1"
+assert output(coal_runs[1]).strip() == "sha=sha4 count=3", output(coal_runs[1])
+batched = [json.loads(line)["data"]["head"]["sha"] for line in Path("pr-coalesce/batch.jsonl").read_text().splitlines()]
+assert batched == ["sha2", "sha3", "sha4"], batched
+
+# --- Test 3: github.issue.comment + debounce + lossless batch ---
+emit("github.issue.comment", comment={"author": "alex", "body": "not a command"})
+emit("github.issue.comment", comment={"author": "alex", "body": "/ask first draft"})
+time.sleep(0.1)
+emit("github.issue.comment", comment={"author": "alex", "body": "/ask second draft"})
+time.sleep(0.1)
+emit("github.issue.comment", comment={"author": "alex", "body": "/ask final question"})
+wait(lambda: len([j for j in jobs() if j["trigger"] == "issue-debounce" and j["status"] == "done"]) == 1)
+time.sleep(0.45)
+deb_runs = [j for j in jobs() if j["trigger"] == "issue-debounce"]
+assert len(deb_runs) == 1, deb_runs
+assert output(deb_runs[0]).strip() == "body=/ask final question count=3", output(deb_runs[0])
+deb_bodies = [json.loads(line)["data"]["comment"]["body"] for line in Path("issue-debounce/deb_batch.jsonl").read_text().splitlines()]
+assert deb_bodies == ["/ask first draft", "/ask second draft", "/ask final question"], deb_bodies
+
+# --- Test 4: limits.turns ---
+emit("github.issue.opened", number=77)
+wait(lambda: len([j for j in jobs() if j["trigger"] == "turn-capped" and j["status"] == "done"]) == 1)
+emit("github.issue.opened", number=77)
+wait(lambda: len([j for j in jobs() if j["trigger"] == "turn-capped" and j["status"] == "done"]) == 2)
+emit("github.issue.opened", number=77)
+wait(lambda: len([j for j in jobs() if j["trigger"] == "turn-capped"]) == 3)
+cap_runs = [j for j in jobs() if j["trigger"] == "turn-capped"]
+assert (cap_runs[2]["status"], cap_runs[2]["reason"]) == ("refused", "turn_limit"), cap_runs[2]
+
+# --- Test 5: wireway threads list / close / reopen ---
+threads = js("threads")
+by_key = {t.get("key"): t for t in threads}
+assert "acme/web#130" in by_key and by_key["acme/web#130"]["status"] == "open", threads
+assert by_key["capped:acme/web#77"]["turn"] == 2, by_key["capped:acme/web#77"]
+
+# Close thread by key -> subsequent comment is refused with thread_closed
+closed_res = js("threads", "close", "acme/web#130")
+assert closed_res["status"] == "closed", closed_res
+assert "acme/web#130" not in {t.get("key") for t in js("threads", "--active")}
+emit(pr + "comment", comment={"author": "alex", "body": "@claude while closed"})
+wait(lambda: len([j for j in jobs() if j["trigger"] == "pr-chat"]) == 3)
+chat_runs = [j for j in jobs() if j["trigger"] == "pr-chat"]
+assert (chat_runs[2]["status"], chat_runs[2]["reason"]) == ("refused", "thread_closed"), chat_runs[2]
+
+# Reopen thread -> subsequent comment runs again
+reopened_res = js("threads", "reopen", "acme/web#130")
+assert reopened_res["status"] == "open", reopened_res
+emit(pr + "comment", comment={"author": "alex", "body": "@claude after reopen"})
+wait(lambda: len([j for j in jobs() if j["trigger"] == "pr-chat" and j["status"] == "done"]) == 2)
+chat_runs = [j for j in jobs() if j["trigger"] == "pr-chat"]
+assert output(chat_runs[3]).strip() == "@claude after reopen", output(chat_runs[3])

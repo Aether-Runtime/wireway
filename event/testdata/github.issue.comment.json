@@ -1,0 +1,27 @@
+{
+  "id": "evt_01KBP30HT413SV0K834TGZV515",
+  "type": "github.issue.comment",
+  "source": "github",
+  "at": "2026-12-10T09:00:00Z",
+  "actor": {
+    "name": "alex",
+    "self": false
+  },
+  "subject": "github:acme/web#12",
+  "data": {
+    "number": 12,
+    "title": "Handle retries",
+    "url": "https://github.com/acme/web/issues/12",
+    "body": "Retry failed requests",
+    "author": "alex",
+    "labels": [
+      "bug",
+      "agent"
+    ],
+    "comment": {
+      "body": "Please cap retries at 30s",
+      "author": "alex"
+    },
+    "repo": "acme/web"
+  }
+}

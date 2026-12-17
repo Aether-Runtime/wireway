@@ -14,6 +14,7 @@ import (
 	"github.com/Aether-Runtime/wireway/internal/config"
 	"github.com/Aether-Runtime/wireway/internal/daemon"
 	"github.com/Aether-Runtime/wireway/internal/run"
+	"github.com/Aether-Runtime/wireway/internal/store"
 )
 
 func (o options) fail(code int, msg any) int {
@@ -157,6 +158,8 @@ func (o options) printFrame(req daemon.Request, frame daemon.Frame) {
 		}
 	case "runs":
 		printHistory(frame.Value, req.Count)
+	case "threads":
+		printThreads(frame.Value)
 	default:
 		var result any
 		event.DecodeJSON(frame.Value, &result)
@@ -181,5 +184,13 @@ func printHistory(value json.RawMessage, count bool) {
 			}
 		}
 		fmt.Printf("%s  %-8s  %s  %s  %s  %s\n", job.ID, job.Status, job.Thread, job.Trigger, job.Dir, reason)
+	}
+}
+
+func printThreads(value json.RawMessage) {
+	var threads []store.Thread
+	json.Unmarshal(value, &threads)
+	for _, t := range threads {
+		fmt.Printf("%s  %-6s  turns=%-3d  %s  %s  %s\n", t.ID, t.Status, t.Turn, t.Key, t.Trigger, t.Dir)
 	}
 }

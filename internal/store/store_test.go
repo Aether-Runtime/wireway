@@ -136,3 +136,35 @@ func TestRecordRejectsUnknownKeys(t *testing.T) {
 	}()
 	db.History(RunFilter{})
 }
+
+func TestThreadsLifecycle(t *testing.T) {
+	db := journal(t)
+	db.RecordThread("tid-1", "acme/web#10", "/w/10", "pr-chat", "run_1")
+	if turn := db.NextTurn("tid-1"); turn != 1 {
+		t.Fatalf("expected turn 1, got %d", turn)
+	}
+	if turn := db.NextTurn("tid-1"); turn != 2 {
+		t.Fatalf("expected turn 2, got %d", turn)
+	}
+	th, ok := db.Thread("acme/web#10")
+	if !ok || th.ID != "tid-1" || th.Turn != 2 || th.Status != "open" || th.Dir != "/w/10" {
+		t.Fatalf("unexpected thread by key: %+v ok=%v", th, ok)
+	}
+	closed, ok := db.SetThreadStatus("acme/web#10", "closed")
+	if !ok || closed.Status != "closed" {
+		t.Fatalf("close failed: %+v ok=%v", closed, ok)
+	}
+	if open := db.Threads(true); len(open) != 0 {
+		t.Fatalf("expected 0 open threads, got %+v", open)
+	}
+	if all := db.Threads(false); len(all) != 1 || all[0].Status != "closed" {
+		t.Fatalf("expected 1 closed thread, got %+v", all)
+	}
+	reopened, ok := db.SetThreadStatus("tid-1", "open")
+	if !ok || reopened.Status != "open" {
+		t.Fatalf("reopen failed: %+v ok=%v", reopened, ok)
+	}
+	if _, ok := db.SetThreadStatus("missing", "closed"); ok {
+		t.Fatal("expected unknown thread close to fail")
+	}
+}

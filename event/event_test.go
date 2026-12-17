@@ -37,7 +37,7 @@ func TestCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != len(event.Catalog) || len(entries) != 20 {
+	if len(entries) != len(event.Catalog) || len(entries) != 21 {
 		t.Fatal("catalog coverage", len(entries))
 	}
 	for _, entry := range entries {

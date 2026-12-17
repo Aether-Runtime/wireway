@@ -1011,3 +1011,230 @@ func TestLabelScopedRelabelAndDeletedPRPruning(t *testing.T) {
 		t.Fatalf("unexpected event: %+v", ev)
 	}
 }
+
+func TestIssueCommentPollBaselineAndDedup(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	phase := 1
+
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		p := phase
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/notifications":
+			w.WriteHeader(http.StatusForbidden)
+			return
+		case "/search/issues":
+			updated := "2026-12-10T09:00:00Z"
+			count := 1
+			if p >= 2 {
+				updated = "2026-12-10T09:05:00Z"
+				count = 2
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"number":         9,
+					"title":          "Backoff",
+					"body":           "Add backoff",
+					"html_url":       "https://github.com/acme/web/issues/9",
+					"repository_url": "https://api.github.com/repos/acme/web",
+					"state":          "open",
+					"updated_at":     updated,
+					"comments":       count,
+					"user":           map[string]any{"login": "sam"},
+					"labels":         []map[string]any{},
+				}},
+			})
+			return
+		case "/repos/acme/web/issues/9/comments":
+			comments := []map[string]any{
+				{"id": 100, "body": "old baseline comment", "user": map[string]any{"login": "sam"}},
+			}
+			if p >= 2 {
+				comments = append(comments, map[string]any{
+					"id": 101, "body": "@claude please investigate", "user": map[string]any{"login": "alex"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(comments)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:             ":memory:",
+		NoAuth:             true,
+		GitHubMode:         "poll",
+		GitHubQueries:      []string{"repo:acme/web is:issue"},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "tok",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Phase 1 (baseline): existing comment #100 must NOT emit.
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if msgs, _ := srv.db.Read(ctx, 0); len(msgs) != 0 {
+		t.Fatalf("baseline should not emit events, got %d", len(msgs))
+	}
+
+	// Phase 2: new comment #101 emits github.issue.comment.
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Phase 3 (repeat): stays deduplicated.
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, _ := srv.db.Read(ctx, 0)
+	if len(msgs) != 1 {
+		t.Fatalf("expected exactly 1 github.issue.comment event, got %d", len(msgs))
+	}
+	var ev event.Event
+	_ = event.DecodeJSON(msgs[0].Event, &ev)
+	if ev.Type != "github.issue.comment" || ev.Actor.Name != "alex" || ev.Subject != "github:acme/web#9" {
+		t.Fatalf("unexpected event: %+v", ev)
+	}
+	commentData, _ := ev.Data["comment"].(event.Data)
+	if commentData["body"] != "@claude please investigate" {
+		t.Fatalf("unexpected comment body: %+v", commentData)
+	}
+}
+
+func TestPRCommentsPaginationPast100(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	phase := 1
+	page1HitsPhase2 := 0
+
+	fakeGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		p := phase
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/notifications":
+			w.WriteHeader(http.StatusForbidden)
+			return
+		case "/search/issues":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"number":         40,
+					"title":          "Long PR",
+					"html_url":       "https://github.com/acme/web/pull/40",
+					"repository_url": "https://api.github.com/repos/acme/web",
+					"state":          "open",
+					"user":           map[string]any{"login": "alex"},
+					"pull_request":   map[string]any{"url": "https://api.github.com/repos/acme/web/pulls/40"},
+				}},
+			})
+			return
+		case "/repos/acme/web/pulls/40":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   40,
+				"title":    "Long PR",
+				"body":     "body",
+				"html_url": "https://github.com/acme/web/pull/40",
+				"state":    "open",
+				"user":     map[string]any{"login": "alex"},
+				"head":     map[string]any{"ref": "feat/long", "sha": "sha40", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+				"base":     map[string]any{"ref": "main", "repo": map[string]any{"id": 1, "full_name": "acme/web"}},
+			})
+			return
+		case "/repos/acme/web/pulls/40/reviews":
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+			return
+		case "/repos/acme/web/commits/sha40/check-runs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"check_runs": []any{}})
+			return
+		case "/repos/acme/web/commits/sha40/status":
+			_ = json.NewEncoder(w).Encode(map[string]any{"statuses": []any{}})
+			return
+		case "/repos/acme/web/commits/sha40/check-suites":
+			_ = json.NewEncoder(w).Encode(map[string]any{"check_suites": []any{}})
+			return
+		case "/repos/acme/web/issues/40/comments":
+			page := r.URL.Query().Get("page")
+			if page == "" || page == "1" {
+				if p >= 2 {
+					mu.Lock()
+					page1HitsPhase2++
+					mu.Unlock()
+				}
+				batch := make([]map[string]any, 100)
+				for i := range batch {
+					batch[i] = map[string]any{"id": i + 1, "body": "old", "user": map[string]any{"login": "sam"}}
+				}
+				_ = json.NewEncoder(w).Encode(batch)
+				return
+			}
+			if page == "2" {
+				batch := []map[string]any{
+					{"id": 101, "body": "baseline p2", "user": map[string]any{"login": "sam"}},
+				}
+				if p >= 2 {
+					batch = append(batch, map[string]any{
+						"id": 102, "body": "@claude comment 102", "user": map[string]any{"login": "alex"},
+					})
+				}
+				_ = json.NewEncoder(w).Encode(batch)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer fakeGH.Close()
+
+	srv, err := Open(ctx, Options{
+		DBPath:             ":memory:",
+		NoAuth:             true,
+		GitHubMode:         "poll",
+		GitHubQueries:      []string{"repo:acme/web is:pr author:@me"},
+		GitHubPollInterval: time.Second,
+		GitHubToken:        "tok",
+		GitHubBase:         fakeGH.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Phase 1 (baseline): pages 1 and 2 seeded with 0 events emitted.
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if msgs, _ := srv.db.Read(ctx, 0); len(msgs) != 0 {
+		t.Fatalf("baseline should not emit, got %d", len(msgs))
+	}
+
+	// Phase 2: comment #102 arrives on page 2; poller starts directly on page 2 (no page 1 refetch).
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+	if err := srv.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if page1HitsPhase2 != 0 {
+		t.Fatalf("expected poller to resume at page 2 without refetching page 1, got %d page-1 hits", page1HitsPhase2)
+	}
+	msgs, _ := srv.db.Read(ctx, 0)
+	if len(msgs) != 1 {
+		t.Fatalf("expected 1 comment event from page 2, got %d", len(msgs))
+	}
+	var ev event.Event
+	_ = event.DecodeJSON(msgs[0].Event, &ev)
+	commentData, _ := ev.Data["comment"].(event.Data)
+	if ev.Type != "github.pull_request.comment" || commentData["body"] != "@claude comment 102" {
+		t.Fatalf("unexpected event: %+v", ev)
+	}
+}

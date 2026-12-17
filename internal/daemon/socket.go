@@ -23,7 +23,7 @@ import (
 // Protocol versions Request and Frame. Bump it whenever either changes
 // shape or meaning: a CLI and a daemon from builds with different
 // protocols refuse each other instead of dropping what they don't know.
-const Protocol = 1
+const Protocol = 2
 
 type Request struct {
 	Protocol int               `json:"protocol"`

@@ -54,7 +54,7 @@ func sortedKeys(t *testing.T, typ reflect.Type) []string {
 
 // TestSocketFormat pins the messages of the current socket protocol.
 func TestSocketFormat(t *testing.T) {
-	const pinned = 1
+	const pinned = 2
 	request := []string{"active", "args", "count", "detach", "dir", "ensure", "event", "follow", "id", "on", "op", "params", "parent", "protocol", "since", "source", "sub", "sub.command", "sub.dir", "sub.id", "sub.identity", "sub.match", "sub.once", "sub.secrets", "sub.thread", "sub.time", "sub.type", "sub.until", "term", "thread", "trigger"}
 	frame := []string{"code", "done", "error", "started", "stderr", "stdout", "value"}
 	gotRequest, gotFrame := sortedKeys(t, reflect.TypeFor[Request]()), sortedKeys(t, reflect.TypeFor[Frame]())
@@ -68,7 +68,7 @@ func TestSocketFormat(t *testing.T) {
 // renaming one makes rows written by earlier builds fail to load until a
 // startup migration rewrites them (see upgradeSubscriptions).
 func TestJournalFormat(t *testing.T) {
-	job := []string{"args", "cause", "created", "cursor", "default", "depth", "detail", "dir", "ended", "event", "exit_code", "id", "pid", "reason", "root", "spec", "spec.dir", "spec.ensure", "spec.limits", "spec.limits.time", "spec.match", "spec.name", "spec.on", "spec.requires", "spec.run", "spec.schedule", "spec.schedule.at", "spec.schedule.cron", "spec.schedule.tz", "spec.thread", "started", "status", "subscription", "term", "thread", "trigger", "turn"}
+	job := []string{"args", "batch", "cause", "causes", "created", "cursor", "default", "depth", "detail", "dir", "ended", "event", "exit_code", "id", "pid", "ready_at", "reason", "root", "spec", "spec.debounce", "spec.dir", "spec.ensure", "spec.limits", "spec.limits.time", "spec.limits.turns", "spec.match", "spec.name", "spec.on", "spec.on_busy", "spec.requires", "spec.run", "spec.schedule", "spec.schedule.at", "spec.schedule.cron", "spec.schedule.tz", "spec.thread", "started", "status", "subscription", "term", "thread", "thread_key", "trigger", "turn"}
 	sub := []string{"command", "dir", "id", "identity", "match", "once", "secrets", "thread", "time", "type", "until"}
 	gotJob, gotSub := sortedKeys(t, reflect.TypeFor[run.Job]()), sortedKeys(t, reflect.TypeFor[Subscription]())
 	if !slices.Equal(gotJob, job) || !slices.Equal(gotSub, sub) {
@@ -87,10 +87,11 @@ func TestDecodeRequest(t *testing.T) {
 		message    string
 	}{
 		{"current", current.String(), 0, ""},
-		{"pre-protocol client", `{"Op":"status","ID":""}`, 75, "this wireway is older than the daemon (socket protocol 0, daemon 1)"},
-		{"newer client", `{"protocol":2,"op":"status"}`, 75, "the daemon is older than this wireway (socket protocol 2, daemon 1)"},
-		{"unknown field", `{"protocol":1,"op":"status","bogus":true}`, 64, `unknown field "bogus"`},
-		{"legacy subscription filter", `{"protocol":1,"op":"on","sub":{"pr":130}}`, 64, `unknown field "pr"`},
+		{"pre-protocol client", `{"Op":"status","ID":""}`, 75, "this wireway is older than the daemon (socket protocol 0, daemon 2)"},
+		{"older client", `{"protocol":1,"op":"status"}`, 75, "this wireway is older than the daemon (socket protocol 1, daemon 2)"},
+		{"newer client", `{"protocol":3,"op":"status"}`, 75, "the daemon is older than this wireway (socket protocol 3, daemon 2)"},
+		{"unknown field", `{"protocol":2,"op":"status","bogus":true}`, 64, `unknown field "bogus"`},
+		{"legacy subscription filter", `{"protocol":2,"op":"on","sub":{"pr":130}}`, 64, `unknown field "pr"`},
 		{"not json", `{"protocol":`, 64, "invalid request"},
 	}
 	for _, c := range cases {

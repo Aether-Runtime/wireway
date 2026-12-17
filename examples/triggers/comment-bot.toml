@@ -1,0 +1,43 @@
+# @claude PR & issue comment bot — zero scripts, resumable per thread.
+#
+# - Triggered when a comment mentions @claude (ignoring comments carrying the
+#   <!-- wireway --> marker so replies under your own gh token never loop).
+# - on_busy = "cancel" lets a follow-up comment steer/interrupt an in-flight turn.
+# - debounce = "15s" batches quick back-to-back comments before waking the agent.
+#
+# Remember to include your repo in ~/.config/wireway/serve.toml queries if
+# using poll mode, e.g.:
+#   queries = ["repo:you/web is:pr", "repo:you/web is:issue"]
+
+[defaults]
+match = { repo = "you/web" }
+requires = [{ cli = "claude" }, { cli = "gh" }]
+limits = { time = "30m", turns = 20 }
+
+[[trigger]]
+name = "pr-comment-bot"
+on = "github.pull_request.comment"
+match = { "head.fork" = false, "comment.body" = { contains = "@claude", not = { contains = "<!-- wireway -->" } } }
+dir = "~/wt/web/pr-{number}"
+ensure = "git -C ~/code/web fetch origin {branch} && git -C ~/code/web worktree add -B {branch} {dir} origin/{branch}"
+thread = "{repo}#pr-{number}"
+on_busy = "cancel"
+debounce = "15s"
+run = '''git fetch origin {branch} && git merge --ff-only origin/{branch} || true; flag=--session-id; for f in "$HOME"/.claude/projects/*/{thread}.jsonl; do [ -f "$f" ] && flag=--resume && break; done; claude -p "$flag" {thread} "Respond to the PR comment on stdin (and any batched comments in $WIREWAY_EVENTS_FILE if set). Make any requested edits on branch {branch}, push if you changed code, and reply via gh pr comment {number} ending your comment with <!-- wireway -->."'''
+
+[[trigger]]
+name = "issue-comment-bot"
+on = "github.issue.comment"
+match = { "comment.body" = { contains = "@claude", not = { contains = "<!-- wireway -->" } } }
+dir = "~/code/web"
+thread = "{repo}#issue-{number}"
+on_busy = "coalesce"
+debounce = "15s"
+run = '''flag=--session-id; for f in "$HOME"/.claude/projects/*/{thread}.jsonl; do [ -f "$f" ] && flag=--resume && break; done; claude -p "$flag" {thread} "Read the GitHub issue comment on stdin (and any batched comments in $WIREWAY_EVENTS_FILE if set) and reply via gh issue comment {number} ending your comment with <!-- wireway -->. Do not modify files."'''
+
+[[trigger]]
+name = "pr-comment-bot-cleanup"
+on = ["github.pull_request.merged", "github.pull_request.closed"]
+dir = "~/wt/web/pr-{number}"
+thread = "{repo}#pr-{number}"
+run = "git -C ~/code/web worktree remove --force {dir}"
