@@ -4,7 +4,7 @@ exec python3 $HARNESS case.py
 add(
     pr + "comment",
     name="pr-chat",
-    cmd='body={comment.body}; printf "%s\n" "$body"; case "$body" in *slow*) touch slow_started; sleep 30 ;; esac',
+    cmd='body={comment.body}; printf "%s\n" "$body"; case "$body" in *slow*) touch slow_started; exec sleep 30 ;; esac',
     extra='''thread = "{repo}#{number}"
 on_busy = "cancel"
 match = { "comment.body" = { contains = "@claude", not = { contains = "<!-- wireway -->" } } }

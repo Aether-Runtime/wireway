@@ -64,8 +64,16 @@ func stopGroup(pid int, done <-chan error) {
 	select {
 	case <-done:
 		if syscall.Kill(-pid, 0) == nil {
-			<-grace.C
-			syscall.Kill(-pid, syscall.SIGKILL)
+			tick := time.NewTicker(25 * time.Millisecond)
+			defer tick.Stop()
+			for syscall.Kill(-pid, 0) == nil {
+				select {
+				case <-grace.C:
+					syscall.Kill(-pid, syscall.SIGKILL)
+					return
+				case <-tick.C:
+				}
+			}
 		}
 	case <-grace.C:
 		syscall.Kill(-pid, syscall.SIGKILL)
