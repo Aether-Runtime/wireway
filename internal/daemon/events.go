@@ -49,26 +49,36 @@ func depth(e event.Event) int {
 	return 0
 }
 
+func (d *Daemon) resolveThread(t trigger.Trigger, e event.Event) (threadID, key string, existing store.Thread, found bool, err error) {
+	if t.Thread == "" {
+		return uuid.NewString(), "", store.Thread{}, false, nil
+	}
+	key, err = render.Context{Event: e}.Text(t.Thread)
+	if err != nil {
+		return uuid.NewString(), "", store.Thread{}, false, err
+	}
+	if aliased := d.db.ResolveAlias(key); aliased != "" {
+		threadID = aliased
+	} else {
+		threadID = keyedThread(key)
+	}
+	existing, found = d.db.Thread(threadID)
+	return threadID, key, existing, found, nil
+}
+
 func (d *Daemon) prepare(t trigger.Trigger, e event.Event, raw []byte) (run.Job, string) {
 	j := run.Job{Trigger: t.Name, Spec: t, Cause: e.ID, Input: raw, Depth: depth(e)}
-	ctx := render.Context{Event: e}
-	if t.Thread == "" {
-		j.Thread = uuid.NewString()
-	} else {
-		key, err := ctx.Text(t.Thread)
-		if err != nil {
-			j.Thread = uuid.NewString()
-			return j, err.Error()
-		}
-		j.ThreadKey = key
-		j.Thread = keyedThread(key)
+	threadID, key, existing, _, err := d.resolveThread(t, e)
+	j.Thread = threadID
+	j.ThreadKey = key
+	if err != nil {
+		return j, err.Error()
 	}
-	ctx.Thread = j.Thread
+	ctx := render.Context{Event: e, Thread: j.Thread, ThreadDir: existing.Dir}
 	if t.Dir == "" {
 		j.Default = true
 		j.Dir = filepath.Join(d.cfg.Roots[0], t.Name)
 	} else {
-		var err error
 		j.Dir, err = ctx.Directory(t.Dir)
 		if err != nil {
 			return j, err.Error()
@@ -110,12 +120,17 @@ func (d *Daemon) matchTriggers(e event.Event, raw []byte, order int64) {
 		if !d.matches(spec, e) {
 			continue
 		}
+		if spec.ExistingThread {
+			if _, _, _, found, err := d.resolveThread(spec, e); err != nil || !found {
+				continue
+			}
+		}
 		if !d.ready(spec) {
 			d.db.MarkSkipped(e.ID, "trigger_red")
 			continue
 		}
 		job, reason := d.prepare(spec, e, raw)
-		d.enqueueTrigger(&job, spec, order, reason)
+		d.enqueuePolicy(&job, spec, order, reason)
 		d.checkedForDispatch[job.ID] = true
 	}
 }
@@ -141,10 +156,17 @@ func (d *Daemon) resolveJob(j *run.Job, reason string) (string, string) {
 	}
 	j.Dir = dir
 	j.Root = root
+	if j.Spec.Lock != "" {
+		lock, err := j.Context().Text(j.Spec.Lock)
+		if err != nil {
+			return err.Error(), ""
+		}
+		j.Lock = lock
+	}
 	return "", ""
 }
 
-func (d *Daemon) enqueueTrigger(j *run.Job, spec trigger.Trigger, order int64, reason string) {
+func (d *Daemon) enqueuePolicy(j *run.Job, spec trigger.Trigger, order int64, reason string) {
 	reason, detail := d.resolveJob(j, reason)
 	if reason != "" {
 		d.enqueueRefused(j, order, reason, detail)
@@ -222,6 +244,7 @@ func (d *Daemon) coalesceQueued(j *run.Job, spec trigger.Trigger, now, readyAt t
 		existing.Input = j.Input
 		existing.Dir = j.Dir
 		existing.Root = j.Root
+		existing.Lock = j.Lock
 		existing.Default = j.Default
 		existing.Spec = j.Spec
 		existing.Depth = j.Depth

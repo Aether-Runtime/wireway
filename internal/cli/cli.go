@@ -38,7 +38,7 @@ const usage = `wireway — run commands when events happen
   wireway run [--dir D] [--ensure CMD] [--thread KEY] [--detach] -- COMMAND ...
   wireway runs [--active] [--count] [--trigger NAME] [--dir D] [--since TIME]
   wireway runs log|wait|cancel ID
-  wireway threads [--active]                           wireway threads close|reopen ID_OR_KEY
+  wireway threads [--active]                           wireway threads close|reopen|alias ID_OR_KEY [--thread T]
   wireway on TYPE [--match key=value] [--until TYPE] [--once] [--since TIME]
            [--secret NAME] [--time D] [--dir D] [--thread KEY] -- COMMAND ...
   wireway subs [rm ID]                               wireway status

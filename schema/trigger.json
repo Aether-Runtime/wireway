@@ -85,6 +85,13 @@
           "type": "string",
           "minLength": 1
         },
+        "existing_thread": {
+          "type": "boolean"
+        },
+        "lock": {
+          "type": "string",
+          "minLength": 1
+        },
         "on_busy": {
           "type": "string",
           "enum": [

@@ -73,6 +73,10 @@ func (e *execution) run(dirs *Directories) Result {
 	if !e.validDirectory() {
 		return e.badDir()
 	}
+	if e.pipes.OnStart != nil {
+		e.job.Turn = e.pipes.OnStart()
+		e.env = e.job.Environment(e.config, e.secrets)
+	}
 	code := execute(e.ctx, e.config, e.job.Dir, e.env, e.plan.Main, e.pipes)
 	if code != 0 {
 		return Result{Status: "failed", Code: code, Reason: "exit_nonzero"}

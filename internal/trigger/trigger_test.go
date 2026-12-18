@@ -270,3 +270,37 @@ run = "true"
 		t.Fatalf("expected 4 validation errors (on_busy, debounce, turns, unknown match field), got %v", badIssues)
 	}
 }
+
+func TestSchemaTypeValidationLockAndExistingThread(t *testing.T) {
+	good := `
+[defaults]
+lock = "{dir}"
+
+[[trigger]]
+name = "follow-up"
+on = ["github.check.failed", "github.pull_request.review"]
+match = { repo = "acme/web", pr = 130 }
+thread = "github:{repo}#{pr}"
+existing_thread = true
+dir = "{thread.dir}"
+run = "echo {thread}"
+`
+	specs, issues := ParseAll("alias.toml", []byte(good))
+	if len(issues) > 0 {
+		t.Fatalf("unexpected issues: %v", issues)
+	}
+	if !specs[0].ExistingThread || specs[0].Lock != "{dir}" {
+		t.Fatalf("unexpected spec: %+v", specs[0])
+	}
+
+	badTypes := `
+on = "github.pull_request.opened"
+match = { number = "130", draft = "false", pr = { contains = "1" } }
+thread = "{thread.dir}"
+run = "true"
+`
+	_, typeIssues := ParseAll("bad_types.toml", []byte(badTypes))
+	if len(typeIssues) < 4 {
+		t.Fatalf("expected 4 errors (number string, draft string, pr string op, thread.dir in thread), got %v", typeIssues)
+	}
+}

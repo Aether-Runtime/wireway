@@ -1,0 +1,139 @@
+exec python3 $HARNESS case.py
+-- case.py --
+# 1. lock decoupled from thread:
+#    - worker uses thread="task:{number}" + lock="{dir}" + limits.turns=1
+#    - cleanup uses lock="{dir}" with NO thread, so it still serializes behind
+#      worker in {dir} and still runs even after worker's thread hits turn_limit
+#      or is closed!
+(root / "wt1").mkdir()
+add(
+    pr + "opened",
+    name="worker",
+    cmd='touch started; echo "worker count=$WIREWAY_BATCH_COUNT file=$(wc -l < "$WIREWAY_EVENTS_FILE")"; while ! test -f go; do sleep 0.05; done',
+    extra='''dir = "~/wireway/wt1"
+thread = "task:{number}"
+lock = "{dir}"
+limits = { turns = 1 }
+''',
+)
+add(
+    merge,
+    name="cleanup",
+    cmd='echo "cleanup-ran"',
+    extra='''dir = "~/wireway/wt1"
+lock = "{dir}"
+''',
+)
+
+# 2. Post-preflight turn counting: failed requires does NOT burn limits.turns.
+(root / "wt2").mkdir()
+add(
+    "github.issue.opened",
+    name="preflight-turn",
+    cmd='echo "turn=$WIREWAY_THREAD_TURN"',
+    extra='''dir = "~/wireway/wt2"
+thread = "pf:{number}"
+requires = [{ file = "ready.flag" }]
+limits = { turns = 1 }
+''',
+)
+
+# 3. Cross-provider thread aliases + existing_thread + {thread.dir}:
+#    Linear issue opens worktree ~/wireway/wt-lin-45 and aliases github:acme/web#130.
+#    Follow-up trigger on github.check.failed routes to linear:LIN-45's UUID & dir,
+#    and ignores unaliased PR #999 completely.
+(root / "wt-lin-45").mkdir()
+add(
+    "linear.issue.created",
+    name="linear-impl",
+    cmd='wireway threads alias "github:acme/web#130"; echo "impl thread=$WIREWAY_THREAD dir=$PWD"',
+    extra='''dir = "~/wireway/wt-{identifier}"
+thread = "linear:{identifier}"
+lock = "{dir}"
+''',
+)
+add(
+    ci,
+    name="pr-follow",
+    cmd='echo "follow thread=$WIREWAY_THREAD dir=$PWD pr={pr}"',
+    extra='''thread = "github:{repo}#{pr}"
+existing_thread = true
+dir = "{thread.dir}"
+lock = "{dir}"
+''',
+)
+
+start()
+
+# --- Test 1: lock serializes cleanup behind worker, independent of thread close/turn_limit ---
+emit(pr + "opened", number=10)
+wait(lambda: Path("wt1/started").exists())
+emit(merge, number=10)
+time.sleep(0.25)
+# Cleanup must be queued while worker holds lock={dir}
+cleanup_mid = [j for j in jobs() if j["trigger"] == "cleanup"]
+assert len(cleanup_mid) == 1 and cleanup_mid[0]["status"] == "queued", cleanup_mid
+Path("wt1/go").touch()
+wait(lambda: len([j for j in jobs() if j["trigger"] == "cleanup" and j["status"] == "done"]) == 1)
+worker_runs = [j for j in jobs() if j["trigger"] == "worker"]
+# Verify always-on WIREWAY_EVENTS_FILE even for single-event run!
+assert "count=1 file=1" in output(worker_runs[0]).replace(" ", "").replace("file=", " file="), output(worker_runs[0])
+# Close worker's thread -> another cleanup on the same lock STILL runs!
+js("threads", "close", "task:10")
+emit(merge, number=10)
+wait(lambda: len([j for j in jobs() if j["trigger"] == "cleanup" and j["status"] == "done"]) == 2)
+
+# --- Test 2: preflight refusal does not increment turn ---
+emit("github.issue.opened", number=55)
+wait(lambda: len([j for j in jobs() if j["trigger"] == "preflight-turn"]) == 1)
+pf = [j for j in jobs() if j["trigger"] == "preflight-turn"]
+assert (pf[0]["status"], pf[0]["reason"]) == ("refused", "requirement_failed"), pf[0]
+Path("wt2/ready.flag").touch()
+emit("github.issue.opened", number=55)
+wait(lambda: len([j for j in jobs() if j["trigger"] == "preflight-turn" and j["status"] == "done"]) == 1)
+pf = [j for j in jobs() if j["trigger"] == "preflight-turn"]
+assert output(pf[1]).strip() == "turn=1", output(pf[1])
+# Third event now hits turn_limit=1
+emit("github.issue.opened", number=55)
+wait(lambda: len([j for j in jobs() if j["trigger"] == "preflight-turn"]) == 3)
+pf = [j for j in jobs() if j["trigger"] == "preflight-turn"]
+assert (pf[2]["status"], pf[2]["reason"]) == ("refused", "turn_limit"), pf[2]
+
+# --- Test 3: thread alias + existing_thread + {thread.dir} ---
+# Unaliased PR #999 does NOT match existing_thread trigger (0 runs, triggers test says matches=false)
+unaliased = emit(ci, pr=999)
+assert js("triggers", "test", "pr-follow", "--event", unaliased["id"]) == {"matches": False}
+assert len([j for j in jobs() if j["trigger"] == "pr-follow"]) == 0
+
+# Linear LIN-45 runs and binds alias github:acme/web#130
+emit("linear.issue.created", identifier="LIN-45")
+wait(lambda: len([j for j in jobs() if j["trigger"] == "linear-impl" and j["status"] == "done"]) == 1)
+impl_job = [j for j in jobs() if j["trigger"] == "linear-impl"][0]
+
+# Now CI failure on PR #130 matches pr-follow, lands on LIN-45's UUID and dir!
+aliased_ev = emit(ci, pr=130)
+preview = js("triggers", "test", "pr-follow", "--event", aliased_ev["id"])
+assert preview["matches"] is True and preview["thread"] == impl_job["thread"] and preview["dir"] == impl_job["dir"], preview
+wait(lambda: len([j for j in jobs() if j["trigger"] == "pr-follow" and j["status"] == "done"]) == 1)
+follow_job = [j for j in jobs() if j["trigger"] == "pr-follow"][0]
+assert follow_job["thread"] == impl_job["thread"], (follow_job, impl_job)
+assert follow_job["dir"] == impl_job["dir"], (follow_job, impl_job)
+
+# --- Test 4: unified Subscription policy (WIREWAY_EVENTS_FILE + thread_closed) ---
+(root / "wt-sub").mkdir()
+sub_id = on(
+    pr + "updated",
+    "--thread", "sub-unified",
+    directory=root / "wt-sub",
+    cmd='echo "sub sha={head.sha} count=$WIREWAY_BATCH_COUNT file=$(wc -l < "$WIREWAY_EVENTS_FILE" | tr -d " ")"',
+)
+emit(pr + "updated", head={"ref": "b", "sha": "s1", "fork": False})
+wait(lambda: len([j for j in jobs() if j.get("subscription") == sub_id and j["status"] == "done"]) == 1)
+sub_runs = [j for j in jobs() if j.get("subscription") == sub_id]
+assert output(sub_runs[0]).strip() == "sub sha=s1 count=1 file=1", output(sub_runs[0])
+# Closing the subscription's thread refuses subsequent subscription deliveries
+js("threads", "close", sub_runs[0]["thread"])
+emit(pr + "updated", head={"ref": "b", "sha": "s2", "fork": False})
+wait(lambda: len([j for j in jobs() if j.get("subscription") == sub_id]) == 2)
+sub_runs = [j for j in jobs() if j.get("subscription") == sub_id]
+assert (sub_runs[1]["status"], sub_runs[1]["reason"]) == ("refused", "thread_closed"), sub_runs[1]

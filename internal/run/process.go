@@ -15,6 +15,7 @@ type IO struct {
 	In       io.Reader
 	Out, Err io.Writer
 	PID      func(int)
+	OnStart  func() int
 }
 
 func execute(ctx context.Context, c config.Config, dir string, env []string, cmd Command, pipes IO) int {

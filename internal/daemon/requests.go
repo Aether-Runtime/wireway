@@ -53,6 +53,8 @@ func (d *Daemon) request(req *Request, stdin io.Reader) Frame {
 		return d.closeThread(req.ID)
 	case "thread_reopen":
 		return d.reopenThread(req.ID)
+	case "thread_alias":
+		return d.aliasThread(*req)
 	case "run":
 		return d.manual(req, stdin)
 	case "cancel", "log", "wait":
@@ -110,6 +112,11 @@ func (d *Daemon) preview(req Request) Frame {
 		if !d.matches(spec, e) {
 			return reply(map[string]bool{"matches": false})
 		}
+		if spec.ExistingThread {
+			if _, _, _, found, err := d.resolveThread(spec, e); err != nil || !found {
+				return reply(map[string]bool{"matches": false})
+			}
+		}
 		job, reason := d.prepare(spec, e, raw)
 		if reason != "" {
 			return problem(78, reason)
@@ -125,6 +132,13 @@ func (d *Daemon) previewJob(job run.Job) Frame {
 		return problem(78, "bad_dir: "+badDirDetail(job.Dir, d.cfg.Roots))
 	}
 	job.Dir = dir
+	if job.Spec.Lock != "" {
+		lock, err := job.Context().Text(job.Spec.Lock)
+		if err != nil {
+			return problem(78, err.Error())
+		}
+		job.Lock = lock
+	}
 	plan, err := job.Plan()
 	if err != nil {
 		return problem(78, err.Error())
@@ -135,7 +149,7 @@ func (d *Daemon) previewJob(job run.Job) Frame {
 			checks = append(checks, map[string]any{"check": req.Check.Source, "env": req.Check.Env})
 		}
 	}
-	return reply(map[string]any{
+	out := map[string]any{
 		"matches":    true,
 		"dir":        dir,
 		"thread":     job.Thread,
@@ -145,7 +159,11 @@ func (d *Daemon) previewJob(job run.Job) Frame {
 		"ensure":     plan.Ensure.Source,
 		"ensure_env": plan.Ensure.Env,
 		"red":        d.red[job.Trigger],
-	})
+	}
+	if job.Lock != "" {
+		out["lock"] = job.Lock
+	}
+	return reply(out)
 }
 
 func (d *Daemon) replay(id string) Frame {
@@ -239,6 +257,32 @@ func (d *Daemon) reopenThread(idOrKey string) Frame {
 	var ok bool
 	d.db.Atomic(func() {
 		thread, ok = d.db.SetThreadStatus(idOrKey, "open")
+	})
+	if !ok {
+		return problem(64, "unknown thread")
+	}
+	return reply(thread)
+}
+
+func (d *Daemon) aliasThread(req Request) Frame {
+	target := req.Thread
+	if target == "" && req.Parent != "" {
+		parent := d.db.Job(req.Parent)
+		if parent.Status != "running" {
+			return problem(64, "inactive parent")
+		}
+		target = parent.Thread
+	}
+	if target == "" {
+		return problem(64, "--thread required outside a run")
+	}
+	if req.ID == "" {
+		return problem(64, "alias key required")
+	}
+	var thread store.Thread
+	var ok bool
+	d.db.Atomic(func() {
+		thread, ok = d.db.AliasThread(target, req.ID)
 	})
 	if !ok {
 		return problem(64, "unknown thread")

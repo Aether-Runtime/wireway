@@ -103,19 +103,3 @@ var Catalog = func() map[string]Event {
 	}
 	return result
 }()
-
-func HasField(kind, path string) bool {
-	e := Catalog[kind]
-	p := strings.TrimPrefix(path, "data.")
-	if e.Source == "webhook" && (strings.HasPrefix(p, "headers.") || strings.HasPrefix(p, "body.")) {
-		return true
-	}
-	if strings.HasPrefix(kind, "wireway.run.") && p == "subscription" {
-		return true
-	}
-	if kind == "schedule.fired" && path == "data.at" {
-		return true
-	}
-	_, ok := e.Get(path)
-	return ok
-}

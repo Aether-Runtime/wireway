@@ -120,7 +120,15 @@ func (d *Daemon) scopeSubscription(s *Subscription, parentID string) (int64, err
 	if s.Dir == "" {
 		return 0, fmt.Errorf("--dir required outside a run")
 	}
-	s.Thread = Thread(s.Thread)
+	if s.Thread != "" {
+		if aliased := d.db.ResolveAlias(s.Thread); aliased != "" {
+			s.Thread = aliased
+		} else {
+			s.Thread = Thread(s.Thread)
+		}
+	} else {
+		s.Thread = Thread("")
+	}
 	return d.db.Last(), nil
 }
 
@@ -236,7 +244,7 @@ func (d *Daemon) deliver(s Subscription, e event.Event, raw []byte, seq int64) (
 	}
 	if d.db.ReserveDelivery(s.Key, e.ID) {
 		job := s.job(e, raw)
-		d.enqueue(&job, eventOrder(seq), "")
+		d.enqueuePolicy(&job, job.Spec, eventOrder(seq), "")
 	}
 	if s.Once {
 		d.db.RemoveSubscription(s.ID)

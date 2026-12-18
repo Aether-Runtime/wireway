@@ -83,7 +83,7 @@ func knownCommand(name string) bool { return slices.Contains(knownCommands, name
 var allowedFlags = map[string][]string{
 	"run":      {"dir", "thread", "detach", "ensure"},
 	"runs":     {"active", "count", "dir", "trigger", "since"},
-	"threads":  {"active"},
+	"threads":  {"active", "thread"},
 	"on":       {"match", "once", "until", "since", "dir", "thread", "secret", "time"},
 	"events":   {"on", "follow"},
 	"triggers": {"event"},
@@ -129,7 +129,7 @@ func (o options) request(command string, args []string) (daemon.Request, error) 
 		if len(args) == 0 {
 			return req, nil
 		}
-		if len(args) != 2 || (args[0] != "close" && args[0] != "reopen") {
+		if len(args) != 2 || (args[0] != "close" && args[0] != "reopen" && args[0] != "alias") {
 			return req, errUsage
 		}
 		req.Op, req.ID = "thread_"+args[0], args[1]

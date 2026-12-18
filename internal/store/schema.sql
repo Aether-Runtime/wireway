@@ -45,3 +45,11 @@ CREATE TABLE IF NOT EXISTS threads (
     last_run TEXT NOT NULL DEFAULT '',
     updated INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS thread_aliases (
+    alias TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    created INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS thread_aliases_by_thread ON thread_aliases(thread_id);

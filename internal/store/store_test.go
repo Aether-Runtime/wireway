@@ -164,6 +164,17 @@ func TestThreadsLifecycle(t *testing.T) {
 	if !ok || reopened.Status != "open" {
 		t.Fatalf("reopen failed: %+v ok=%v", reopened, ok)
 	}
+	aliased, ok := db.AliasThread("acme/web#10", "github:acme/web#130")
+	if !ok || len(aliased.Aliases) != 1 || aliased.Aliases[0] != "github:acme/web#130" {
+		t.Fatalf("alias failed: %+v ok=%v", aliased, ok)
+	}
+	if resolved := db.ResolveAlias("github:acme/web#130"); resolved != "tid-1" {
+		t.Fatalf("ResolveAlias = %q, want tid-1", resolved)
+	}
+	byAlias, ok := db.Thread("github:acme/web#130")
+	if !ok || byAlias.ID != "tid-1" || byAlias.Dir != "/w/10" {
+		t.Fatalf("Thread by alias = %+v ok=%v", byAlias, ok)
+	}
 	if _, ok := db.SetThreadStatus("missing", "closed"); ok {
 		t.Fatal("expected unknown thread close to fail")
 	}

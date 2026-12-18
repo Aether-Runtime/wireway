@@ -17,8 +17,8 @@ var ErrMissingField = errors.New("missing_field")
 var ErrBadQuote = errors.New("placeholder_in_single_quotes")
 
 type Context struct {
-	Event       event.Event
-	Dir, Thread string
+	Event                  event.Event
+	Dir, Thread, ThreadDir string
 }
 
 func Names(s string) []string {
@@ -42,6 +42,11 @@ func (c Context) value(token string) (string, error) {
 			return "", ErrMissingField
 		}
 		return c.Thread, nil
+	case "thread.dir":
+		if c.ThreadDir == "" {
+			return "", ErrMissingField
+		}
+		return c.ThreadDir, nil
 	}
 	v, ok := c.Event.Get(k)
 	if !ok {
@@ -62,7 +67,12 @@ func (c Context) Text(template string) (string, error) {
 }
 
 func (c Context) Directory(template string) (string, error) {
-	return substitute(template, c.slug)
+	return substitute(template, func(token string) (string, error) {
+		if token == "{thread.dir}" {
+			return c.value(token)
+		}
+		return c.slug(token)
+	})
 }
 
 func (c Context) slug(token string) (string, error) {

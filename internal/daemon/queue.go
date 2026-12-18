@@ -18,6 +18,7 @@ import (
 
 type activeRun struct {
 	thread string
+	lock   string
 	cancel context.CancelFunc
 }
 
@@ -26,9 +27,13 @@ func (d *Daemon) dispatch() {
 	if d.ctx.Err() != nil || d.runnableCount() >= d.cfg.Max {
 		return
 	}
-	busy := map[string]bool{}
+	busyThreads := map[string]bool{}
+	busyLocks := map[string]bool{}
 	for _, active := range d.active {
-		busy[active.thread] = true
+		busyThreads[active.thread] = true
+		if active.lock != "" {
+			busyLocks[active.lock] = true
+		}
 	}
 	needed := d.waitingFor.threads()
 	now := time.Now().UTC()
@@ -36,11 +41,11 @@ func (d *Daemon) dispatch() {
 		if d.runnableCount() >= d.cfg.Max {
 			return
 		}
-		if busy[job.Thread] {
+		if busyThreads[job.Thread] || (job.Lock != "" && busyLocks[job.Lock]) {
 			continue
 		}
 		if !job.ReadyAt.IsZero() && now.Before(job.ReadyAt) {
-			busy[job.Thread] = true
+			busyThreads[job.Thread] = true
 			continue
 		}
 		if len(d.active) >= d.cfg.Max && !needed[job.Thread] {
@@ -48,7 +53,10 @@ func (d *Daemon) dispatch() {
 		}
 		if d.canStart(&job) {
 			d.start(job)
-			busy[job.Thread] = true
+			busyThreads[job.Thread] = true
+			if job.Lock != "" {
+				busyLocks[job.Lock] = true
+			}
 		}
 	}
 }
@@ -87,7 +95,7 @@ func (d *Daemon) canStart(job *run.Job) bool {
 		})
 		return false
 	}
-	if job.Trigger != "" {
+	if job.Trigger != "" || job.Sub != "" {
 		thread, _ := d.db.Thread(job.Thread)
 		if thread.Status == "closed" {
 			d.db.Atomic(func() {
@@ -123,19 +131,18 @@ func (d *Daemon) runnableCount() int {
 
 func (d *Daemon) start(job run.Job) {
 	ctx, cancel := context.WithCancel(d.ctx)
-	d.active[job.ID] = &activeRun{thread: job.Thread, cancel: cancel}
+	d.active[job.ID] = &activeRun{thread: job.Thread, lock: job.Lock, cancel: cancel}
 	d.db.Atomic(func() {
 		job.Start = time.Now().UTC()
 		job.Cursor = d.db.Last()
 		job.Status = "running"
-		job.Turn = d.db.NextTurn(job.Thread)
 		d.db.RecordThread(job.Thread, job.ThreadKey, job.Dir, job.Trigger, job.ID)
 		d.db.Put(job, 0)
 	})
 	cfg, secrets, input := d.cfg, d.secrets, d.stdin[job.ID]
 	d.tasks.Go(func() {
 		defer cancel()
-		result := d.execute(ctx, job, cfg, secrets, input)
+		result := d.execute(ctx, &job, cfg, secrets, input)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if d.ctx.Err() != nil {
@@ -146,14 +153,19 @@ func (d *Daemon) start(job run.Job) {
 	})
 }
 
-func (d *Daemon) execute(ctx context.Context, job run.Job, cfg config.Config, secrets map[string]string, input *os.File) run.Result {
+func (d *Daemon) execute(ctx context.Context, job *run.Job, cfg config.Config, secrets map[string]string, input *os.File) run.Result {
 	if err := os.MkdirAll(filepath.Dir(output(job.ID, "stdout")), 0700); err != nil {
 		return run.Refuse("output_error")
 	}
-	if len(job.Batch) > 1 {
+	if len(job.Input) > 0 {
 		var buf bytes.Buffer
-		for _, item := range job.Batch {
-			buf.Write(bytes.TrimSpace(item))
+		if len(job.Batch) > 1 {
+			for _, item := range job.Batch {
+				buf.Write(bytes.TrimSpace(item))
+				buf.WriteByte('\n')
+			}
+		} else {
+			buf.Write(bytes.TrimSpace(job.Input))
 			buf.WriteByte('\n')
 		}
 		if err := os.WriteFile(output(job.ID, "events.jsonl"), buf.Bytes(), 0600); err != nil {
@@ -173,20 +185,31 @@ func (d *Daemon) execute(ctx context.Context, job run.Job, cfg config.Config, se
 	pipes := run.IO{
 		Out: stdout, Err: stderr,
 		PID: func(pid int) { d.recordPID(job, pid) },
+		OnStart: func() int { return d.beginTurn(job) },
 	}
 	if input != nil {
 		pipes.In = input
 	} else if job.Input != nil {
 		pipes.In = bytes.NewReader(job.Input)
 	}
-	return d.directories.Run(ctx, cfg, job, secrets, pipes)
+	return d.directories.Run(ctx, cfg, *job, secrets, pipes)
 }
 
-func (d *Daemon) recordPID(job run.Job, pid int) {
+func (d *Daemon) beginTurn(job *run.Job) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.db.Atomic(func() {
+		job.Turn = d.db.NextTurn(job.Thread)
+		d.db.Put(*job, 0)
+	})
+	return job.Turn
+}
+
+func (d *Daemon) recordPID(job *run.Job, pid int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	job.PID = pid
-	d.db.Put(job, 0)
+	d.db.Put(*job, 0)
 }
 
 func (d *Daemon) cancel(id string) {

@@ -56,7 +56,9 @@ type Trigger struct {
 	Run      string         `toml:"run" json:"run,omitempty"`
 	Ensure   string         `toml:"ensure" json:"ensure,omitempty"`
 	Requires []Requirement  `toml:"requires" json:"requires,omitempty"`
-	Thread   string         `toml:"thread" json:"thread,omitempty"`
+	Thread         string         `toml:"thread" json:"thread,omitempty"`
+	ExistingThread bool           `toml:"existing_thread" json:"existing_thread,omitempty"`
+	Lock           string         `toml:"lock" json:"lock,omitempty"`
 	OnBusy   string         `toml:"on_busy" json:"on_busy,omitempty"`
 	Debounce string         `toml:"debounce" json:"debounce,omitempty"`
 	Schedule *Schedule      `toml:"schedule" json:"schedule,omitempty"`
@@ -162,7 +164,9 @@ type triggerDefaults struct {
 	Dir      string         `toml:"dir"`
 	Ensure   string         `toml:"ensure"`
 	Requires []Requirement  `toml:"requires"`
-	Thread   string         `toml:"thread"`
+	Thread         string         `toml:"thread"`
+	ExistingThread *bool          `toml:"existing_thread"`
+	Lock           string         `toml:"lock"`
 	OnBusy   string         `toml:"on_busy"`
 	Debounce string         `toml:"debounce"`
 	Limits   Limits         `toml:"limits"`
@@ -202,6 +206,14 @@ func applyDefaults(spec *Trigger, d *triggerDefaults, itemFields, defaultFields 
 	if _, set := itemFields["thread"]; !set && d.Thread != "" {
 		spec.Thread = d.Thread
 		merged["thread"] = d.Thread
+	}
+	if _, set := itemFields["existing_thread"]; !set && d.ExistingThread != nil {
+		spec.ExistingThread = *d.ExistingThread
+		merged["existing_thread"] = *d.ExistingThread
+	}
+	if _, set := itemFields["lock"]; !set && d.Lock != "" {
+		spec.Lock = d.Lock
+		merged["lock"] = d.Lock
 	}
 	if _, set := itemFields["on_busy"]; !set && defaultFields["on_busy"] != nil {
 		spec.OnBusy = d.OnBusy
@@ -257,7 +269,7 @@ func parseMulti(path string, data []byte, fields map[string]any) ([]Trigger, []P
 	problems := append([]Problem(nil), strictProblems...)
 	if document.Defaults != nil {
 		dv := validator{path: path, lines: lines}
-		for _, k := range []string{"dir", "ensure", "thread"} {
+		for _, k := range []string{"dir", "ensure", "thread", "lock"} {
 			if v, ok := defaultFields[k]; ok && v == "" {
 				dv.report(k, "empty "+k)
 			}

@@ -21,6 +21,7 @@ match = { "head.fork" = false, "comment.body" = { contains = "@claude", not = { 
 dir = "~/wt/web/pr-{number}"
 ensure = "git -C ~/code/web fetch origin {branch} && git -C ~/code/web worktree add -B {branch} {dir} origin/{branch}"
 thread = "{repo}#pr-{number}"
+lock = "{dir}"
 on_busy = "cancel"
 debounce = "15s"
 run = '''git fetch origin {branch} && git merge --ff-only origin/{branch} || true; flag=--session-id; for f in "$HOME"/.claude/projects/*/{thread}.jsonl; do [ -f "$f" ] && flag=--resume && break; done; claude -p "$flag" {thread} "Respond to the PR comment on stdin (and any batched comments in $WIREWAY_EVENTS_FILE if set). Make any requested edits on branch {branch}, push if you changed code, and reply via gh pr comment {number} ending your comment with <!-- wireway -->."'''
@@ -39,5 +40,6 @@ run = '''flag=--session-id; for f in "$HOME"/.claude/projects/*/{thread}.jsonl; 
 name = "pr-comment-bot-cleanup"
 on = ["github.pull_request.merged", "github.pull_request.closed"]
 dir = "~/wt/web/pr-{number}"
-thread = "{repo}#pr-{number}"
+lock = "{dir}"
+limits = { time = "5m" }
 run = "git -C ~/code/web worktree remove --force {dir}"

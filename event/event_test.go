@@ -71,3 +71,34 @@ func TestDecodeJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaHasFieldAndTypes(t *testing.T) {
+	if !event.HasField("github.pull_request.opened", "number") || !event.HasField("github.pull_request.opened", "head.fork") {
+		t.Fatal("expected PR fields")
+	}
+	if !event.HasField("wireway.run.finished", "subscription") || !event.HasField("schedule.fired", "data.at") {
+		t.Fatal("expected optional schema fields")
+	}
+	if !event.HasField("webhook.*", "headers.x-sig") || !event.HasField("webhook.*", "body.nested.id") {
+		t.Fatal("expected dynamic webhook subtrees")
+	}
+	if event.HasField("github.issue.labeled", "nonexistent") {
+		t.Fatal("unexpected nonexistent field")
+	}
+	types, ok := event.FieldTypes("github.pull_request.opened", "number")
+	if !ok || len(types) != 1 || types[0] != "number" {
+		t.Fatalf("number types = %v, %v", types, ok)
+	}
+	types, ok = event.FieldTypes("github.pull_request.opened", "draft")
+	if !ok || len(types) != 1 || types[0] != "boolean" {
+		t.Fatalf("draft types = %v, %v", types, ok)
+	}
+	types, ok = event.FieldTypes("github.pull_request.opened", "labels")
+	if !ok || len(types) < 2 {
+		t.Fatalf("labels types should include array and string element type, got %v", types)
+	}
+	types, ok = event.FieldTypes("webhook.*", "body.anything")
+	if !ok || types[0] != "any" {
+		t.Fatalf("webhook body.* types = %v, %v", types, ok)
+	}
+}

@@ -8,6 +8,7 @@ import (
 type Thread struct {
 	ID      string    `json:"id"`
 	Key     string    `json:"key,omitempty"`
+	Aliases []string  `json:"aliases,omitempty"`
 	Status  string    `json:"status"`
 	Turn    int       `json:"turn"`
 	Dir     string    `json:"dir,omitempty"`
@@ -32,7 +33,25 @@ func (s *Store) RecordThread(id, key, dir, trig, lastRun string) {
 		id, key, dir, trig, lastRun, now)
 }
 
+func (s *Store) ResolveAlias(alias string) string {
+	if alias == "" {
+		return ""
+	}
+	return s.one(`SELECT thread_id FROM thread_aliases WHERE alias = ?`, alias)
+}
+
+func (s *Store) aliasesOf(threadID string) []string {
+	aliases := s.column(`SELECT alias FROM thread_aliases WHERE thread_id = ? ORDER BY alias`, threadID)
+	if len(aliases) == 0 {
+		return nil
+	}
+	return aliases
+}
+
 func (s *Store) Thread(idOrKey string) (Thread, bool) {
+	if aliased := s.ResolveAlias(idOrKey); aliased != "" {
+		idOrKey = aliased
+	}
 	var t Thread
 	var updated int64
 	err := s.conn().QueryRow(
@@ -47,6 +66,21 @@ func (s *Store) Thread(idOrKey string) (Thread, bool) {
 	if updated > 0 {
 		t.Updated = time.Unix(0, updated).UTC()
 	}
+	t.Aliases = s.aliasesOf(t.ID)
+	return t, true
+}
+
+func (s *Store) AliasThread(idOrKey, alias string) (Thread, bool) {
+	if alias == "" {
+		return Thread{}, false
+	}
+	t, ok := s.Thread(idOrKey)
+	if !ok {
+		return Thread{}, false
+	}
+	now := time.Now().UTC().UnixNano()
+	s.exec(`INSERT OR REPLACE INTO thread_aliases(alias, thread_id, created) VALUES(?, ?, ?)`, alias, t.ID, now)
+	t.Aliases = s.aliasesOf(t.ID)
 	return t, true
 }
 
@@ -82,5 +116,8 @@ func (s *Store) Threads(openOnly bool) []Thread {
 		out = append(out, t)
 	}
 	must(rows.Err())
+	for i := range out {
+		out[i].Aliases = s.aliasesOf(out[i].ID)
+	}
 	return out
 }

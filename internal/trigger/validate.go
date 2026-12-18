@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -56,13 +57,24 @@ func (v *validator) validate(spec Trigger, fields map[string]any) {
 	for key, condition := range spec.Match {
 		if err := match.Validate(condition); err != nil {
 			v.report("match", key+": "+err.Error())
+			continue
 		}
-		if len(v.kinds) > 0 && !isNegated(condition) && !v.anyKindHasField(key) {
-			v.report("match", "unknown match field "+key)
+		if len(v.kinds) > 0 {
+			types := v.fieldTypes(key)
+			if len(types) == 0 {
+				if !isNegated(condition) {
+					v.report("match", "unknown match field "+key)
+				}
+				continue
+			}
+			if msg := checkConditionTypes(key, condition, types); msg != "" {
+				v.report("match", msg)
+			}
 		}
 	}
 	v.placeholders("thread", spec.Thread)
 	v.placeholders("dir", spec.Dir)
+	v.placeholders("lock", spec.Lock)
 	v.command("ensure", spec.Ensure)
 	v.command("run", spec.Run)
 	for _, req := range spec.Requires {
@@ -73,11 +85,11 @@ func (v *validator) validate(spec Trigger, fields map[string]any) {
 func (v *validator) keys(fields map[string]any) {
 	for key, value := range fields {
 		switch key {
-		case "dir", "ensure", "thread":
+		case "dir", "ensure", "thread", "lock":
 			if value == "" {
 				v.report(key, "empty "+key)
 			}
-		case "on", "match", "schedule", "limits", "run", "requires", "on_busy", "debounce":
+		case "on", "match", "schedule", "limits", "run", "requires", "on_busy", "debounce", "existing_thread":
 		case "name":
 			if !v.multi && !v.skipUnknownKeys {
 				v.report(key, "unknown key "+key)
@@ -172,7 +184,7 @@ func (v *validator) command(key, src string) {
 
 func (v *validator) placeholders(key, src string) {
 	for _, name := range render.Names(src) {
-		if name == "dir" || name == "thread" {
+		if name == "dir" || name == "thread" || name == "thread.dir" {
 			if key == "thread" || key == "dir" && name == "dir" {
 				v.report(key, "cannot use {"+name+"} in "+key)
 			}
@@ -196,13 +208,65 @@ func isNegated(condition any) bool {
 	return hasNot
 }
 
-func (v *validator) anyKindHasField(name string) bool {
+func (v *validator) fieldTypes(name string) []string {
+	seen := map[string]bool{}
+	var out []string
 	for _, kind := range v.kinds {
-		if v.hasField(kind, name) {
-			return true
+		if !v.hasField(kind, name) {
+			continue
+		}
+		types, ok := event.FieldTypes(kind, name)
+		if !ok {
+			continue
+		}
+		for _, t := range types {
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
 		}
 	}
-	return false
+	return out
+}
+
+func checkConditionTypes(key string, condition any, allowed []string) string {
+	if slices.Contains(allowed, "any") {
+		return ""
+	}
+	switch val := condition.(type) {
+	case []any:
+		for _, item := range val {
+			if msg := checkConditionTypes(key, item, allowed); msg != "" {
+				return msg
+			}
+		}
+	case map[string]any:
+		for op, arg := range val {
+			switch op {
+			case "not":
+				if msg := checkConditionTypes(key, arg, allowed); msg != "" {
+					return msg
+				}
+			case "is", "glob", "contains", "prefix", "regex":
+				if !slices.Contains(allowed, "string") {
+					return "match field " + key + " expects " + strings.Join(allowed, "/") + ", got string operator " + op
+				}
+			}
+		}
+	case string:
+		if !slices.Contains(allowed, "string") {
+			return "match field " + key + " expects " + strings.Join(allowed, "/") + ", got string"
+		}
+	case bool:
+		if !slices.Contains(allowed, "boolean") {
+			return "match field " + key + " expects " + strings.Join(allowed, "/") + ", got boolean"
+		}
+	case int, int64, float64, json.Number:
+		if !slices.Contains(allowed, "number") {
+			return "match field " + key + " expects " + strings.Join(allowed, "/") + ", got number"
+		}
+	}
+	return ""
 }
 
 func (v *validator) hasField(kind, name string) bool {

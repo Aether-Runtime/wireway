@@ -43,6 +43,7 @@ type Job struct {
 	ID        string          `json:"id"`
 	Thread    string          `json:"thread"`
 	ThreadKey string          `json:"thread_key,omitempty"`
+	Lock      string          `json:"lock,omitempty"`
 	Turn      int             `json:"turn"`
 	Dir       string          `json:"dir"`
 	Root      string          `json:"root,omitempty"`
@@ -74,7 +75,7 @@ func (j Job) Event() (e event.Event) {
 }
 
 func (j Job) Context() render.Context {
-	return render.Context{Event: j.Event(), Dir: j.Dir, Thread: j.Thread}
+	return render.Context{Event: j.Event(), Dir: j.Dir, Thread: j.Thread, ThreadDir: j.Dir}
 }
 
 func (j Job) Environment(c config.Config, secrets map[string]string) []string {
@@ -106,8 +107,12 @@ func (j Job) Environment(c config.Config, secrets map[string]string) []string {
 		env["WIREWAY_EVENT_ID"] = e.ID
 		env["WIREWAY_SUBJECT"] = e.Subject
 	}
-	if len(j.Batch) > 1 {
-		env["WIREWAY_BATCH_COUNT"] = fmt.Sprint(len(j.Batch))
+	if len(j.Input) > 0 {
+		count := 1
+		if len(j.Batch) > 1 {
+			count = len(j.Batch)
+		}
+		env["WIREWAY_BATCH_COUNT"] = fmt.Sprint(count)
 		env["WIREWAY_EVENTS_FILE"] = filepath.Join(config.State(), "runs", j.ID, "events.jsonl")
 	}
 	for _, req := range j.Spec.Requires {
